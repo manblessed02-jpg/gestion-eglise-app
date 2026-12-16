@@ -27,12 +27,31 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Générer les dossiers natifs Android si absents
+      - name: Générer Android et activer coreLibraryDesugaring
         run: |
           if [ ! -d "android" ]; then
             flutter create --platforms=android --org=com.gestioneglise --project-name=gestion_eglise .
           fi
           rm -f test/widget_test.dart
+          python3 - << 'EOF'
+          import pathlib
+          kts = pathlib.Path("android/app/build.gradle.kts")
+          grv = pathlib.Path("android/app/build.gradle")
+          if kts.exists():
+              t = kts.read_text()
+              if "isCoreLibraryDesugaringEnabled" not in t:
+                  t = t.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+              if "desugar_jdk_libs" not in t:
+                  t += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+              kts.write_text(t)
+          elif grv.exists():
+              t = grv.read_text()
+              if "coreLibraryDesugaringEnabled" not in t:
+                  t = t.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
+              if "desugar_jdk_libs" not in t:
+                  t += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
+              grv.write_text(t)
+          EOF
 
       - name: Installer les dépendances Dart/Flutter
         run: flutter pub get
