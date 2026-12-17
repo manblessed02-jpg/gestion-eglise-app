@@ -20,7 +20,7 @@ import 'planning_screen.dart';
 import 'reports_screen.dart';
 import 'visitors_screen.dart';
 
-typedef JsonMap = Map<String, dynamic>;
+typedef _JsonMap = Map<String, dynamic>;
 
 class HomeScreen extends StatefulWidget {
   final ActiveSessionContext session;
@@ -33,7 +33,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _service = SupabaseService();
   int _tabIndex = 0;
-  JsonMap? _stats;
+  _JsonMap? _stats;
   bool _loading = true;
   String? _error;
   late ChurchModel _church;
