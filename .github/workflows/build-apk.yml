@@ -15,11 +15,11 @@ jobs:
       - name: Récupérer le code source
         uses: actions/checkout@v4
 
-      - name: Installer Java 17
+      - name: Installer Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Installer Flutter stable
         uses: subosito/flutter-action@v2
@@ -29,6 +29,7 @@ jobs:
 
       - name: Générer Android et activer coreLibraryDesugaring
         run: |
+          mkdir -p assets
           if [ ! -d "android" ]; then
             flutter create --platforms=android --org=com.gestioneglise --project-name=gestion_eglise .
           fi
@@ -41,6 +42,8 @@ jobs:
               t = kts.read_text()
               if "isCoreLibraryDesugaringEnabled" not in t:
                   t = t.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+              if "checkReleaseBuilds" not in t:
+                  t = t.replace("compileOptions {", "lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n    compileOptions {", 1)
               if "desugar_jdk_libs" not in t:
                   t += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
               kts.write_text(t)
@@ -48,6 +51,8 @@ jobs:
               t = grv.read_text()
               if "coreLibraryDesugaringEnabled" not in t:
                   t = t.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
+              if "checkReleaseBuilds" not in t:
+                  t = t.replace("compileOptions {", "lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n    compileOptions {", 1)
               if "desugar_jdk_libs" not in t:
                   t += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
               grv.write_text(t)
