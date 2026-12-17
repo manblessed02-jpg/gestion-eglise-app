@@ -449,7 +449,7 @@ class _OrgStructureScreenState extends State<OrgStructureScreen> {
 
   // ==================== RESPONSABILITÉS & AUTRES ====================
 
-  List> get _allowedTypes {
+  List<StringMap> get _allowedTypes {
     if (_usesCells) return ResponsibilityTypes.all;
     return ResponsibilityTypes.all
         .where((e) => e['value'] != ResponsibilityTypes.cellule)
@@ -806,7 +806,6 @@ class _OrgStructureScreenState extends State<OrgStructureScreen> {
     ];
 
     final views = <Widget>[
-      // Départements
       RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -854,7 +853,6 @@ class _OrgStructureScreenState extends State<OrgStructureScreen> {
         ),
       ),
 
-      // Cellules / Familles (si actif)
       if (_usesCells)
         RefreshIndicator(
           onRefresh: _load,
@@ -899,7 +897,6 @@ class _OrgStructureScreenState extends State<OrgStructureScreen> {
           ),
         ),
 
-      // Responsabilités & Autres responsabilités
       RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -995,7 +992,6 @@ class _OrgStructureScreenState extends State<OrgStructureScreen> {
         ),
       ),
 
-      // Transferts (si cellules actives)
       if (_usesCells)
         _transfers.isEmpty
             ? const EmptyStateView(
