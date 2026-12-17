@@ -401,27 +401,45 @@ class ActiveSessionContext {
     this.myResponsibilities = const [],
   });
 
+  String get _respTitleLower =>
+      (activeResponsibility?.title ?? '').trim().toLowerCase();
+
   bool get isPastor => currentMember.isPastor;
   bool get isResponsibilityMode => sessionMode == 'responsibility';
 
+  /// Reconnu aussi bien avec le code responsabilité (SEC) que le code personnel (02).
   bool get isSecretary =>
       isPastor ||
       (activeResponsibility?.responsibilityType == 'secretaire') ||
-      (isResponsibilityMode && currentMember.isSecretary);
+      _respTitleLower.contains('secr') ||
+      currentMember.isSecretary;
 
   bool get isTreasurer =>
       isPastor ||
       (activeResponsibility?.responsibilityType == 'tresorier') ||
+      _respTitleLower.contains('trés') ||
+      _respTitleLower.contains('tres') ||
       (isResponsibilityMode && currentMember.isTreasurer);
 
   bool get isUsher =>
-      isPastor || activeResponsibility?.responsibilityType == 'ordre_accueil';
+      isPastor ||
+      activeResponsibility?.responsibilityType == 'ordre_accueil' ||
+      _respTitleLower.contains('ordre') ||
+      _respTitleLower.contains('accueil') ||
+      _respTitleLower.contains('protocole');
 
   bool get isFollowup =>
-      isPastor || activeResponsibility?.responsibilityType == 'suivi_nouveaux';
+      isPastor ||
+      activeResponsibility?.responsibilityType == 'suivi_nouveaux' ||
+      _respTitleLower.contains('suivi');
 
   bool get isDeptLeader =>
-      isPastor || activeResponsibility?.responsibilityType == 'departement';
+      isPastor ||
+      (activeResponsibility?.responsibilityType == 'departement' &&
+          !isFollowup &&
+          !isUsher &&
+          !isSecretary &&
+          !isTreasurer);
 
   bool get isCellLeader =>
       isPastor || activeResponsibility?.responsibilityType == 'cellule';
@@ -435,6 +453,9 @@ class ActiveSessionContext {
   bool get canManageAnnouncementsAndPlanning => isPastor || isSecretary;
   bool get canManageStructure => isPastor;
 
+  /// L'onglet Annonces est visible uniquement chez le Pasteur et le Secrétaire.
+  bool get canViewAnnouncementsTab => isPastor || isSecretary;
+
   /// Masque l'onglet Membres pour Ordre & Accueil et les membres simples.
   bool get canViewMembersTab =>
       isPastor ||
@@ -447,6 +468,10 @@ class ActiveSessionContext {
   /// Lecture seule sur la liste des membres (Trésorier & Suivi des nouveaux).
   bool get isMembersReadOnly =>
       !isPastor && !isSecretary && !isDeptLeader && !isCellLeader;
+
+  /// Le Secrétaire ne fait plus le pointage P/A/E.
+  bool get canDoPaeAttendance =>
+      isPastor || isCellLeader || isDeptLeader || isFollowup;
 
   /// Export / impression PDF strictement réservé au Pasteur.
   bool get canExportPdf => isPastor;
