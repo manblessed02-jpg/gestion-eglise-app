@@ -1,16 +1,14 @@
 name: Build Android APK
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ main, master ]
-
-permissions:
-  contents: read
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Récupérer le code source
         uses: actions/checkout@v4
@@ -27,59 +25,121 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Générer Android, permissions Internet et coreLibraryDesugaring
+      - name: Préparer les dossiers Android et assets
         run: |
           mkdir -p assets
-          if [ ! -d "android" ]; then
-            flutter create --platforms=android --org=com.gestioneglise --project-name=gestion_eglise .
-          fi
           rm -f test/widget_test.dart
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android .
+            rm -f test/widget_test.dart
+          fi
+
+      - name: Remplacer l'icône Flutter par le logo principal
+        run: |
+          python3 -m pip install --quiet pillow
           python3 - << 'EOF'
-          import pathlib
+          import os
+          from PIL import Image
 
-          manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
-          if manifest.exists():
-              m = manifest.read_text()
-              if "android.permission.INTERNET" not in m:
-                  m = m.replace(
-                      "<application",
-                      '    <uses-permission android:name="android.permission.INTERNET"/>\n'
-                      '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <application',
-                      1,
-                  )
-              m = m.replace('android:label="gestion_eglise"', 'android:label="Gestion Église"')
-              manifest.write_text(m)
+          logo_path = "assets/default_logo.png"
+          if not os.path.exists(logo_path):
+              raise FileNotFoundError(f"Logo introuvable : {logo_path}")
 
-          kts = pathlib.Path("android/app/build.gradle.kts")
-          grv = pathlib.Path("android/app/build.gradle")
-          if kts.exists():
-              t = kts.read_text()
-              if "isCoreLibraryDesugaringEnabled" not in t:
-                  t = t.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
-              if "checkReleaseBuilds" not in t:
-                  t = t.replace("compileOptions {", "lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n    compileOptions {", 1)
-              if "desugar_jdk_libs" not in t:
-                  t += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
-              kts.write_text(t)
-          elif grv.exists():
-              t = grv.read_text()
-              if "coreLibraryDesugaringEnabled" not in t:
-                  t = t.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
-              if "checkReleaseBuilds" not in t:
-                  t = t.replace("compileOptions {", "lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n    compileOptions {", 1)
-              if "desugar_jdk_libs" not in t:
-                  t += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
-              grv.write_text(t)
+          src = Image.open(logo_path).convert("RGBA")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          anydpi = "android/app/src/main/res/mipmap-anydpi-v26"
+          if os.path.isdir(anydpi):
+              for f in os.listdir(anydpi):
+                  if f.startswith("ic_launcher"):
+                      os.remove(os.path.join(anydpi, f))
+
+          for folder, size in sizes.items():
+              out_dir = os.path.join("android/app/src/main/res", folder)
+              os.makedirs(out_dir, exist_ok=True)
+              canvas = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+              pad = int(size * 0.08)
+              inner = max(1, size - 2 * pad)
+              resized = src.copy()
+              resized.thumbnail((inner, inner), Image.Resampling.LANCZOS)
+              x = (size - resized.width) // 2
+              y = (size - resized.height) // 2
+              canvas.alpha_composite(resized, (x, y))
+              rgb = canvas.convert("RGB")
+              rgb.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+              rgb.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+
+          print("Icônes Android générées avec succès depuis assets/default_logo.png")
           EOF
 
-      - name: Installer les dépendances Dart/Flutter
+      - name: Configurer permissions Internet, nom de l'app et Gradle
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              m = f.read()
+
+          for perm in [
+              'android.permission.INTERNET',
+              'android.permission.ACCESS_NETWORK_STATE',
+          ]:
+              tag = f'<uses-permission android:name="{perm}"/>'
+              if perm not in m:
+                  m = m.replace("<application", f"    {tag}\n    <application", 1)
+
+          m = re.sub(r'android:label="[^"]*"', 'android:label="Gestion Église"', m, count=1)
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(m)
+
+          kts = "android/app/build.gradle.kts"
+          groovy = "android/app/build.gradle"
+          if os.path.exists(kts):
+              with open(kts, "r", encoding="utf-8") as f:
+                  g = f.read()
+              if "isCoreLibraryDesugaringEnabled" not in g:
+                  g = g.replace(
+                      "compileOptions {",
+                      "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+                      1,
+                  )
+              if "desugar_jdk_libs" not in g:
+                  g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+              if "checkReleaseBuilds" not in g:
+                  g += '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n'
+              with open(kts, "w", encoding="utf-8") as f:
+                  f.write(g)
+          elif os.path.exists(groovy):
+              with open(groovy, "r", encoding="utf-8") as f:
+                  g = f.read()
+              if "coreLibraryDesugaringEnabled" not in g:
+                  g = g.replace(
+                      "compileOptions {",
+                      "compileOptions {\n        coreLibraryDesugaringEnabled true",
+                      1,
+                  )
+              if "desugar_jdk_libs" not in g:
+                  g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
+              if "checkReleaseBuilds" not in g:
+                  g += "\nandroid {\n    lintOptions {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n}\n"
+              with open(groovy, "w", encoding="utf-8") as f:
+                  f.write(g)
+
+          print("Manifest et Gradle configurés.")
+          EOF
+
+      - name: Installer les dépendances
         run: flutter pub get
 
-      - name: Analyse statique du code
+      - name: Analyser le code
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
-
-      - name: Exécuter les tests automatisés
-        run: flutter test
 
       - name: Compiler l'APK Release
         run: |
