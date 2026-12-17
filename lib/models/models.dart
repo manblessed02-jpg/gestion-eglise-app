@@ -43,6 +43,12 @@ class ChurchModel {
 
   bool get isAnonymousTithe => titheMode == 'anonyme';
 
+  /// Vrai si l'église fonctionne avec des cellules / familles.
+  bool get usesCells {
+    final t = cellTerm.trim().toLowerCase();
+    return t.isNotEmpty && t != 'aucune' && t != 'aucun' && t != 'sans';
+  }
+
   factory ChurchModel.fromMap(Map<String, dynamic> m) => ChurchModel(
         id: (m['id'] ?? '').toString(),
         name: (m['name'] ?? 'Mon Église').toString(),
@@ -78,6 +84,7 @@ class MembershipModel {
   final String? phone;
   final String? email;
   final String? photoUrl;
+  final String? bannerUrl;
   final String? gender;
   final String? birthDate;
   final String? addressQuarter;
@@ -104,6 +111,7 @@ class MembershipModel {
     this.phone,
     this.email,
     this.photoUrl,
+    this.bannerUrl,
     this.gender,
     this.birthDate,
     this.addressQuarter,
@@ -138,6 +146,7 @@ class MembershipModel {
       phone: m['phone'] as String?,
       email: m['email'] as String?,
       photoUrl: m['photo_url'] as String?,
+      bannerUrl: m['banner_url'] as String?,
       gender: m['gender'] as String?,
       birthDate: m['birth_date'] as String?,
       addressQuarter: m['address_quarter'] as String?,
@@ -181,7 +190,8 @@ class ResponsibilitySessionModel {
     required this.createdAt,
   });
 
-  factory ResponsibilitySessionModel.fromMap(Map<String, dynamic> m) => ResponsibilitySessionModel(
+  factory ResponsibilitySessionModel.fromMap(Map<String, dynamic> m) =>
+      ResponsibilitySessionModel(
         id: (m['id'] ?? '').toString(),
         churchId: (m['church_id'] ?? '').toString(),
         sessionCode: (m['session_code'] ?? '').toString(),
@@ -360,7 +370,8 @@ class FinancialTransactionModel {
     this.isAnonymousTithe = false,
   });
 
-  factory FinancialTransactionModel.fromMap(Map<String, dynamic> m) => FinancialTransactionModel(
+  factory FinancialTransactionModel.fromMap(Map<String, dynamic> m) =>
+      FinancialTransactionModel(
         id: (m['id'] ?? '').toString(),
         txType: (m['tx_type'] ?? 'income').toString(),
         category: (m['category'] ?? 'offrandes').toString(),
@@ -423,4 +434,20 @@ class ActiveSessionContext {
   bool get canAccessPastoralNotes => isPastor;
   bool get canManageAnnouncementsAndPlanning => isPastor || isSecretary;
   bool get canManageStructure => isPastor;
+
+  /// Masque l'onglet Membres pour Ordre & Accueil et les membres simples.
+  bool get canViewMembersTab =>
+      isPastor ||
+      isSecretary ||
+      isTreasurer ||
+      isFollowup ||
+      isDeptLeader ||
+      isCellLeader;
+
+  /// Lecture seule sur la liste des membres (Trésorier & Suivi des nouveaux).
+  bool get isMembersReadOnly =>
+      !isPastor && !isSecretary && !isDeptLeader && !isCellLeader;
+
+  /// Export / impression PDF strictement réservé au Pasteur.
+  bool get canExportPdf => isPastor;
 }
