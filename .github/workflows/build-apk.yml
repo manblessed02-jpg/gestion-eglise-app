@@ -40,6 +40,17 @@ jobs:
           fi
           rm -f test/widget_test.dart
 
+      - name: Écrire google-services.json depuis les secrets GitHub
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "google-services.json écrit avec succès."
+          else
+            echo "::warning::Secret GOOGLE_SERVICES_JSON absent, build sans Firebase push."
+          fi
+
       - name: Configurer l'icône de l'application Gestion Église
         run: |
           if [ -f "assets/default_logo.png" ]; then
@@ -68,7 +79,7 @@ jobs:
             echo "::warning::assets/default_logo.png introuvable, icône par défaut conservée."
           fi
 
-      - name: Configurer AndroidManifest.xml (nom + permissions réseau & micro)
+      - name: Configurer AndroidManifest.xml (nom + permissions réseau, micro & notifications)
         run: |
           python3 - << 'EOF'
           import re
@@ -80,6 +91,7 @@ jobs:
               'android.permission.INTERNET',
               'android.permission.ACCESS_NETWORK_STATE',
               'android.permission.RECORD_AUDIO',
+              'android.permission.POST_NOTIFICATIONS',
           ]
           missing = [
               f'    <uses-permission android:name="{p}"/>'
@@ -102,10 +114,37 @@ jobs:
           print("AndroidManifest.xml mis à jour.")
           EOF
 
-      - name: Activer coreLibraryDesugaring et désactiver lint bloquant
+      - name: Configurer Gradle (desugaring, lint, plugin Firebase Google Services)
         run: |
           python3 - << 'EOF'
           import os, re
+
+          has_gs = os.path.exists("android/app/google-services.json")
+
+          if has_gs:
+              for root_path in ("android/settings.gradle.kts", "android/settings.gradle"):
+                  if not os.path.exists(root_path):
+                      continue
+                  with open(root_path, "r", encoding="utf-8") as f:
+                      rtext = f.read()
+                  if "com.google.gms.google-services" not in rtext:
+                      if root_path.endswith(".kts"):
+                          rtext = re.sub(
+                              r"(plugins\s*\{)",
+                              r'\1\n    id("com.google.gms.google-services") version "4.4.2" apply false',
+                              rtext,
+                              count=1,
+                          )
+                      else:
+                          rtext = re.sub(
+                              r"(plugins\s*\{)",
+                              r"\1\n    id 'com.google.gms.google-services' version '4.4.2' apply false",
+                              rtext,
+                              count=1,
+                          )
+                      with open(root_path, "w", encoding="utf-8") as f:
+                          f.write(rtext)
+                      print(f"Plugin Firebase déclaré : {root_path}")
 
           for path in ("android/app/build.gradle.kts", "android/app/build.gradle"):
               if not os.path.exists(path):
@@ -113,6 +152,22 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   text = f.read()
               is_kts = path.endswith(".kts")
+
+              if has_gs and "com.google.gms.google-services" not in text:
+                  if is_kts:
+                      text = re.sub(
+                          r"(plugins\s*\{)",
+                          r'\1\n    id("com.google.gms.google-services")',
+                          text,
+                          count=1,
+                      )
+                  else:
+                      text = re.sub(
+                          r"(plugins\s*\{)",
+                          r"\1\n    id 'com.google.gms.google-services'",
+                          text,
+                          count=1,
+                      )
 
               if is_kts:
                   if "isCoreLibraryDesugaringEnabled" not in text:
