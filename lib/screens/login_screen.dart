@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/constants.dart';
 import '../core/theme_provider.dart';
 import '../models/models.dart';
@@ -24,6 +25,10 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordCtrl = TextEditingController();
   final _sessionCodeCtrl = TextEditingController();
 
+  // Activation première connexion (membre / responsable)
+  final _activateEmailCtrl = TextEditingController();
+  final _activatePasswordCtrl = TextEditingController();
+
   // Création d'une nouvelle Église / Pasteur (fiche 2 séparée)
   final _newChurchNameCtrl = TextEditingController();
   final _newChurchCodeCtrl = TextEditingController();
@@ -34,7 +39,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _newPasswordCtrl = TextEditingController();
   String _newTitheMode = 'nominatif';
 
-  // 'login' | 'create' | 'created'
+  // 'login' | 'activate' | 'create' | 'created'
   String _screenMode = 'login';
   String _sessionMode = 'member'; // 'member' | 'responsibility'
   bool _busy = false;
@@ -116,7 +121,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     if (_sessionMode == 'responsibility' && _sessionCodeCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'Saisissez également votre code de session (ex: EEMD-PAS-7K4M).');
+      setState(() => _error = 'Saisissez également votre code de session (ex: EEMD-DEP-DTFM).');
       return;
     }
 
@@ -169,6 +174,60 @@ class _LoginScreenState extends State<LoginScreen> {
         MaterialPageRoute(builder: (_) => HomeScreen(session: session)),
       );
     } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _activateAccount() async {
+    if (_selectedChurch == null) {
+      setState(() => _error = 'Recherchez d\'abord votre Église avec son code (ex: M001).');
+      return;
+    }
+    if (_activateEmailCtrl.text.trim().isEmpty || _activatePasswordCtrl.text.length < 6) {
+      setState(() => _error = 'Saisissez votre e-mail et choisissez un mot de passe d\'au moins 6 caractères.');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    try {
+      final email = _activateEmailCtrl.text.trim();
+      final password = _activatePasswordCtrl.text;
+
+      // Crée le compte Auth s'il n'existe pas encore, sinon tente la connexion
+      try {
+        await _service.signUp(email, password);
+      } catch (_) {}
+      await _service.signIn(email, password);
+
+      final claimRes = await Supabase.instance.client.rpc(
+        'claim_member_account',
+        params: {'p_church': _selectedChurch!.id},
+      );
+
+      final memberCode = (claimRes is Map ? claimRes['member_code'] : '')?.toString() ?? '';
+
+      if (!mounted) return;
+      showAppSnack(
+        context,
+        'Compte activé ! Matricule : $memberCode. Connectez-vous maintenant.',
+      );
+      setState(() {
+        _emailCtrl.text = email;
+        _passwordCtrl.text = password;
+        _screenMode = 'login';
+      });
+    } catch (e) {
+      try {
+        await _service.signOut();
+      } catch (_) {}
       if (mounted) {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
       }
@@ -304,12 +363,59 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Widget _churchSearchSection(ChurchThemeController theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('1. Identifier mon Église', style: TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _churchCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Code ou nom de l\'Église',
+                  prefixIcon: Icon(Icons.church_outlined),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 56,
+              height: 52,
+              child: FilledButton(
+                onPressed: _busy ? null : _findChurch,
+                style: FilledButton.styleFrom(padding: EdgeInsets.zero),
+                child: const Icon(Icons.search),
+              ),
+            ),
+          ],
+        ),
+        if (_selectedChurch != null) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: parseHexColor(_selectedChurch!.primaryColor, theme.primary).withValues(alpha: 0.08),
+            child: ListTile(
+              dense: true,
+              leading: Icon(Icons.verified, color: theme.primary),
+              title: Text(_selectedChurch!.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('Code : ${_selectedChurch!.code} • ${_selectedChurch!.cellTerm}'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   void dispose() {
     _churchCtrl.dispose();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _sessionCodeCtrl.dispose();
+    _activateEmailCtrl.dispose();
+    _activatePasswordCtrl.dispose();
     _newChurchNameCtrl.dispose();
     _newChurchCodeCtrl.dispose();
     _newChurchInitialsCtrl.dispose();
@@ -329,7 +435,9 @@ class _LoginScreenState extends State<LoginScreen> {
         ? 'Fiche de création de l\'Église et du compte pasteur'
         : _screenMode == 'created'
             ? 'Notez bien vos identifiants ci-dessous'
-            : 'Connectez-vous à votre espace sécurisé';
+            : _screenMode == 'activate'
+                ? 'Activez votre accès avec votre e-mail enregistré'
+                : 'Connectez-vous à votre espace sécurisé';
 
     return Scaffold(
       body: SafeArea(
@@ -397,43 +505,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       onSelectionChanged: (s) => setState(() => _sessionMode = s.first),
                     ),
                     const SizedBox(height: 20),
-                    const Text('1. Identifier mon Église', style: TextStyle(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _churchCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Code ou nom de l\'Église',
-                              prefixIcon: Icon(Icons.church_outlined),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          width: 56,
-                          height: 52,
-                          child: FilledButton(
-                            onPressed: _busy ? null : _findChurch,
-                            style: FilledButton.styleFrom(padding: EdgeInsets.zero),
-                            child: const Icon(Icons.search),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_selectedChurch != null) ...[
-                      const SizedBox(height: 8),
-                      Card(
-                        color: parseHexColor(_selectedChurch!.primaryColor, theme.primary).withValues(alpha: 0.08),
-                        child: ListTile(
-                          dense: true,
-                          leading: Icon(Icons.verified, color: theme.primary),
-                          title: Text(_selectedChurch!.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                          subtitle: Text('Code : ${_selectedChurch!.code} • ${_selectedChurch!.cellTerm}'),
-                        ),
-                      ),
-                    ],
+                    _churchSearchSection(theme),
                     const SizedBox(height: 18),
                     const Text('2. Authentification personnelle', style: TextStyle(fontWeight: FontWeight.w700)),
                     const SizedBox(height: 8),
@@ -460,7 +532,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         controller: _sessionCodeCtrl,
                         textCapitalization: TextCapitalization.characters,
                         decoration: const InputDecoration(
-                          labelText: 'Code session responsabilité (ex: EEMD-PAS-7K4M)',
+                          labelText: 'Code session responsabilité (ex: EEMD-DEP-DTFM)',
                           prefixIcon: Icon(Icons.badge_outlined),
                         ),
                       ),
@@ -476,7 +548,16 @@ class _LoginScreenState extends State<LoginScreen> {
                           ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                           : Text(_sessionMode == 'responsibility' ? 'Ouvrir ma session responsabilité' : 'Se connecter'),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: () => setState(() {
+                        _activateEmailCtrl.text = _emailCtrl.text.trim();
+                        _screenMode = 'activate';
+                        _error = null;
+                      }),
+                      icon: const Icon(Icons.person_add_alt_outlined),
+                      label: const Text('Première connexion ? Activer mon compte'),
+                    ),
                     TextButton.icon(
                       onPressed: () => setState(() {
                         _screenMode = 'create';
@@ -484,6 +565,46 @@ class _LoginScreenState extends State<LoginScreen> {
                       }),
                       icon: const Icon(Icons.add_business_outlined),
                       label: const Text('Je suis pasteur : créer mon Église'),
+                    ),
+                  ] else if (_screenMode == 'activate') ...[
+                    _churchSearchSection(theme),
+                    const SizedBox(height: 18),
+                    const Text('2. Créer mon mot de passe', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _activateEmailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'E-mail enregistré par le pasteur / secrétaire',
+                        prefixIcon: Icon(Icons.email_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _activatePasswordCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Choisir un mot de passe (6+ caractères)',
+                        prefixIcon: Icon(Icons.lock_outline),
+                      ),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+                    ],
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: _busy ? null : _activateAccount,
+                      child: _busy
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Text('Activer mon compte'),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _screenMode = 'login';
+                        _error = null;
+                      }),
+                      child: const Text('Retour à la connexion'),
                     ),
                   ] else if (_screenMode == 'create') ...[
                     TextField(
