@@ -1,345 +1,630 @@
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import '../core/constants.dart';
+import 'package:flutter/services.dart';
 import '../core/theme_provider.dart';
 import '../models/models.dart';
+import '../services/local_cache_service.dart';
 import '../services/supabase_service.dart';
 import '../widgets/common_widgets.dart';
-import 'announcements_screen.dart';
-import 'attendance_screen.dart';
-import 'audit_log_screen.dart';
-import 'branding_settings_screen.dart';
-import 'discussions_screen.dart';
-import 'finances_screen.dart';
-import 'login_screen.dart';
-import 'member_directory_screen.dart';
-import 'member_profile_screen.dart';
-import 'notifications_screen.dart';
-import 'org_structure_screen.dart';
-import 'planning_screen.dart';
-import 'reports_screen.dart';
-import 'visitors_screen.dart';
+import 'home_screen.dart';
 
-class HomeScreen extends StatefulWidget {
-  final ActiveSessionContext session;
-  const HomeScreen({super.key, required this.session});
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _LoginScreenState extends State<LoginScreen> {
   final _service = SupabaseService();
-  final _picker = ImagePicker();
-  int _tabIndex = 0;
-  Map<String, dynamic>? _stats;
-  bool _loading = true;
-  bool _uploadingBanner = false;
-  String? _bannerSignedUrl;
-  String? _error;
-  late ChurchModel _church;
 
-  ActiveSessionContext get _session => ActiveSessionContext(
-        church: _church,
-        currentMember: widget.session.currentMember,
-        sessionMode: widget.session.sessionMode,
-        activeResponsibility: widget.session.activeResponsibility,
-        myResponsibilities: widget.session.myResponsibilities,
-      );
+  // Connexion (fiche 1)
+  final _churchCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  final _sessionCodeCtrl = TextEditingController();
+
+  // Création d'une nouvelle Église / Pasteur (fiche 2 séparée)
+  final _newChurchNameCtrl = TextEditingController();
+  final _newChurchCodeCtrl = TextEditingController();
+  final _newChurchInitialsCtrl = TextEditingController();
+  final _newChurchCellTermCtrl = TextEditingController(text: 'Cellule');
+  final _newPastorNameCtrl = TextEditingController();
+  final _newEmailCtrl = TextEditingController();
+  final _newPasswordCtrl = TextEditingController();
+  String _newTitheMode = 'nominatif';
+
+  // 'login' | 'create' | 'created'
+  String _screenMode = 'login';
+  String _sessionMode = 'member'; // 'member' | 'responsibility'
+  bool _busy = false;
+  ChurchModel? _selectedChurch;
+  String? _error;
+
+  // Données conservées pour la fiche récapitulative (fiche 3)
+  ActiveSessionContext? _createdSession;
+  String _createdChurchCode = '';
+  String _createdMemberCode = '';
+  String _createdSessionCode = '';
 
   @override
   void initState() {
     super.initState();
-    _church = widget.session.church;
-    _loadDashboard();
+    _loadCachedChurch();
   }
 
-  Future<void> _loadMyBanner() async {
-    try {
-      final client = Supabase.instance.client;
-      final row = await client
-          .from('church_memberships')
-          .select('banner_url')
-          .eq('id', widget.session.currentMember.id)
-          .maybeSingle();
-      final stored = row?['banner_url']?.toString();
-      if (stored == null || stored.isEmpty) {
-        if (mounted) setState(() => _bannerSignedUrl = null);
-        return;
-      }
-      if (stored.startsWith('http')) {
-        if (mounted) setState(() => _bannerSignedUrl = stored);
-        return;
-      }
-      final signed = await client.storage
-          .from('church-assets')
-          .createSignedUrl(stored, 60 * 60 * 24 * 7);
-      if (mounted) setState(() => _bannerSignedUrl = signed);
-    } catch (_) {
-      // Silencieux si la colonne n'est pas encore créée
+  Future<void> _loadCachedChurch() async {
+    final cached = await LocalCacheService.getLastChurch();
+    if (cached != null && mounted) {
+      final church = ChurchModel.fromMap(cached);
+      _churchCtrl.text = church.code;
+      setState(() => _selectedChurch = church);
+      ChurchThemeScope.of(context).applyChurch(church);
     }
   }
 
-  Future<void> _pickAndUploadBanner() async {
-    if (_uploadingBanner) return;
-    try {
-      final file = await _picker.pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1200,
-        imageQuality: 80,
-      );
-      if (file == null) return;
-
-      setState(() => _uploadingBanner = true);
-      final bytes = await file.readAsBytes();
-      final client = Supabase.instance.client;
-      final uid = client.auth.currentUser?.id;
-      if (uid == null) {
-        throw Exception('Session expirée. Veuillez vous reconnecter.');
-      }
-
-      final path = '${_church.id}/banners/$uid.jpg';
-      await client.storage.from('church-assets').uploadBinary(
-            path,
-            bytes,
-            fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
-          );
-
-      await client.rpc('update_my_banner_url', params: {
-        'p_church': _church.id,
-        'p_banner_url': path,
-      });
-
-      final signed = await client.storage
-          .from('church-assets')
-          .createSignedUrl(path, 60 * 60 * 24 * 7);
-
-      if (!mounted) return;
-      setState(() => _bannerSignedUrl = signed);
-      showAppSnack(context, 'Bannière mise à jour !');
-    } catch (e) {
-      if (mounted) {
-        showAppSnack(context, 'Impossible de changer la bannière : $e', isError: true);
-      }
-    } finally {
-      if (mounted) setState(() => _uploadingBanner = false);
-    }
+  Future<void> _cacheChurch(ChurchModel church) async {
+    await LocalCacheService.saveLastChurch({
+      'id': church.id,
+      'name': church.name,
+      'code': church.code,
+      'initials': church.initials,
+      'logo_url': church.logoUrl,
+      'primary_color': church.primaryColor,
+      'accent_color': church.accentColor,
+      'background_color': church.backgroundColor,
+      'button_color': church.buttonColor,
+      'menu_color': church.menuColor,
+      'icon_color': church.iconColor,
+      'active_color': church.activeColor,
+      'cell_term': church.cellTerm,
+      'tithe_mode': church.titheMode,
+    });
   }
 
-  Future<void> _loadDashboard() async {
+  Future<void> _findChurch() async {
+    if (_churchCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Entrez le nom ou le code unique de votre Église.');
+      return;
+    }
     setState(() {
-      _loading = true;
+      _busy = true;
       _error = null;
     });
     try {
-      final church = await _service.fetchChurch(_church.id);
-      final stats = await _service.fetchDashboardStats(_church.id);
-      await _loadMyBanner();
+      final church = await _service.findChurch(_churchCtrl.text);
+      await _cacheChurch(church);
       if (!mounted) return;
       ChurchThemeScope.of(context).applyChurch(church);
-      setState(() {
-        _church = church;
-        _stats = stats;
-        _loading = false;
-      });
+      setState(() => _selectedChurch = church);
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
-        _loading = false;
-      });
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _signOut() async {
-    await _service.signOut();
-    if (!mounted) return;
-    ChurchThemeScope.of(context).reset();
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (_) => false,
+  Future<void> _login() async {
+    if (_selectedChurch == null) {
+      setState(() => _error = 'Recherchez d\'abord votre Église.');
+      return;
+    }
+    if (_emailCtrl.text.trim().isEmpty || _passwordCtrl.text.isEmpty) {
+      setState(() => _error = 'Saisissez votre adresse e-mail et votre mot de passe.');
+      return;
+    }
+    if (_sessionMode == 'responsibility' && _sessionCodeCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Saisissez également votre code de session (ex: EEMD-PAS-7K4M).');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    try {
+      await _service.signIn(_emailCtrl.text, _passwordCtrl.text);
+      final church = await _service.fetchChurch(_selectedChurch!.id);
+      final membership = await _service.fetchMyMembership(church.id);
+
+      if (membership == null) {
+        await _service.signOut();
+        throw Exception('Ce compte personnel n\'est pas rattaché à cette Église.');
+      }
+
+      final myResps = await _service.fetchMyResponsibilities(membership.id);
+      ResponsibilitySessionModel? chosenResp;
+
+      if (_sessionMode == 'responsibility') {
+        final inputCode = _sessionCodeCtrl.text.trim().toUpperCase();
+        for (final r in myResps) {
+          if (r.sessionCode.toUpperCase() == inputCode && r.active) {
+            chosenResp = r;
+            break;
+          }
+        }
+        if (chosenResp == null &&
+            !(membership.isPastor && inputCode == membership.memberCode.toUpperCase())) {
+          await _service.signOut();
+          throw Exception(
+            'Code de session invalide, inactif ou non attribué à votre identité personnelle.',
+          );
+        }
+      }
+
+      if (!mounted) return;
+      ChurchThemeScope.of(context).applyChurch(church);
+      final session = ActiveSessionContext(
+        church: church,
+        currentMember: membership,
+        sessionMode: _sessionMode,
+        activeResponsibility: chosenResp,
+        myResponsibilities: myResps,
+      );
+
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => HomeScreen(session: session)),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _createChurch() async {
+    if (_newChurchNameCtrl.text.trim().isEmpty ||
+        _newChurchCodeCtrl.text.trim().isEmpty ||
+        _newChurchInitialsCtrl.text.trim().isEmpty ||
+        _newEmailCtrl.text.trim().isEmpty ||
+        _newPasswordCtrl.text.length < 6) {
+      setState(() => _error = 'Complétez tous les champs (mot de passe de 6 caractères minimum).');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    try {
+      try {
+        await _service.signUp(_newEmailCtrl.text, _newPasswordCtrl.text);
+      } catch (_) {}
+      await _service.signIn(_newEmailCtrl.text, _newPasswordCtrl.text);
+
+      final res = await _service.createChurchWithPastor(
+        name: _newChurchNameCtrl.text,
+        code: _newChurchCodeCtrl.text,
+        initials: _newChurchInitialsCtrl.text,
+        cellTerm: _newChurchCellTermCtrl.text,
+        titheMode: _newTitheMode,
+        pastorFullName: _newPastorNameCtrl.text,
+      );
+
+      final churchId = res['church_id'].toString();
+      final church = await _service.fetchChurch(churchId);
+      final membership = await _service.fetchMyMembership(churchId);
+      if (membership == null) {
+        throw Exception('Impossible de charger la fiche du pasteur.');
+      }
+      final myResps = await _service.fetchMyResponsibilities(membership.id);
+      await _cacheChurch(church);
+
+      final generatedSessionCode = (res['session_code'] ?? '').toString();
+      final generatedMemberCode = (res['member_code'] ?? membership.memberCode).toString();
+      final generatedChurchCode = (res['code'] ?? church.code).toString();
+
+      ResponsibilitySessionModel? pastorResp;
+      for (final r in myResps) {
+        if (r.sessionCode.toUpperCase() == generatedSessionCode.toUpperCase() && r.active) {
+          pastorResp = r;
+          break;
+        }
+      }
+
+      if (!mounted) return;
+      ChurchThemeScope.of(context).applyChurch(church);
+
+      setState(() {
+        _selectedChurch = church;
+        _churchCtrl.text = generatedChurchCode;
+        _emailCtrl.text = _newEmailCtrl.text.trim();
+        _sessionCodeCtrl.text = generatedSessionCode;
+        _sessionMode = 'responsibility';
+        _createdChurchCode = generatedChurchCode;
+        _createdMemberCode = generatedMemberCode;
+        _createdSessionCode = generatedSessionCode;
+        _createdSession = ActiveSessionContext(
+          church: church,
+          currentMember: membership,
+          sessionMode: 'responsibility',
+          activeResponsibility: pastorResp,
+          myResponsibilities: myResps,
+        );
+        _screenMode = 'created';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _copyValue(String label, String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (mounted) {
+      showAppSnack(context, '$label copié : $value');
+    }
+  }
+
+  Widget _codeTile(String label, String value, Color accent) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+                const SizedBox(height: 2),
+                SelectableText(
+                  value,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.6,
+                    color: accent,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Copier',
+            onPressed: () => _copyValue(label, value),
+            icon: Icon(Icons.copy_rounded, color: accent),
+          ),
+        ],
+      ),
     );
   }
 
-  String _sessionBadgeText() {
-    if (_session.isPastor && _session.isResponsibilityMode) {
-      return 'Pasteur — Administrateur principal';
-    }
-    if (_session.activeResponsibility != null) {
-      return '${ResponsibilityTypes.label(_session.activeResponsibility!.responsibilityType)} (${_session.activeResponsibility!.sessionCode})';
-    }
-    return 'Session membre (${widget.session.currentMember.memberCode})';
+  @override
+  void dispose() {
+    _churchCtrl.dispose();
+    _emailCtrl.dispose();
+    _passwordCtrl.dispose();
+    _sessionCodeCtrl.dispose();
+    _newChurchNameCtrl.dispose();
+    _newChurchCodeCtrl.dispose();
+    _newChurchInitialsCtrl.dispose();
+    _newChurchCellTermCtrl.dispose();
+    _newPastorNameCtrl.dispose();
+    _newEmailCtrl.dispose();
+    _newPasswordCtrl.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = ChurchThemeScope.of(context);
+    final configured = _service.isConfigured;
 
-    final pages = [
-      _buildDashboardTab(theme),
-      MemberDirectoryScreen(session: _session),
-      AnnouncementsScreen(session: _session),
-      DiscussionsScreen(session: _session),
-      MemberProfileScreen(session: _session),
-    ];
+    final subtitle = _screenMode == 'create'
+        ? 'Fiche de création de l\'Église et du compte pasteur'
+        : _screenMode == 'created'
+            ? 'Notez bien vos identifiants ci-dessous'
+            : 'Connectez-vous à votre espace sécurisé';
 
     return Scaffold(
-      appBar: AppBar(
-        title: Row(
-          children: [
-            ChurchLogoAvatar(
-              logoUrl: _church.logoUrl,
-              initials: _church.initials,
-              color: theme.primary,
-              radius: 17,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                _church.name,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Notifications',
-            icon: const Icon(Icons.notifications_outlined),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => NotificationsScreen(session: _session)),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Déconnexion',
-            icon: const Icon(Icons.logout),
-            onPressed: _signOut,
-          ),
-        ],
-      ),
-      body: pages[_tabIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Accueil'),
-          NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Membres'),
-          NavigationDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign), label: 'Annonces'),
-          NavigationDestination(icon: Icon(Icons.forum_outlined), selectedIcon: Icon(Icons.forum), label: 'Échanges'),
-          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profil'),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSessionBanner(ChurchThemeController theme) {
-    final hasBanner = _bannerSignedUrl != null && _bannerSignedUrl!.isNotEmpty;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 112),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [theme.primary, theme.primary.withValues(alpha: 0.85)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: Stack(
-          children: [
-            if (hasBanner)
-              Positioned.fill(
-                child: Image.network(
-                  _bannerSignedUrl!,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                ),
-              ),
-            if (hasBanner)
-              Positioned.fill(
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Colors.black.withValues(alpha: 0.62),
-                        Colors.black.withValues(alpha: 0.30),
-                      ],
-                      begin: Alignment.bottomLeft,
-                      end: Alignment.topRight,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!configured)
+                    Card(
+                      color: Colors.amber.shade50,
+                      margin: const EdgeInsets.only(bottom: 16),
+                      child: const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Text(
+                          'Serveur Supabase non configuré dans cette compilation. Renseignez SUPABASE_URL et SUPABASE_ANON_KEY dans les Secrets GitHub Actions.',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  Center(
+                    child: ChurchLogoAvatar(
+                      logoUrl: _selectedChurch?.logoUrl,
+                      initials: _selectedChurch?.initials ?? 'GE',
+                      color: theme.primary,
+                      radius: 40,
                     ),
                   ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 20, 52, 20),
-              child: Row(
-                children: [
-                  ChurchLogoAvatar(
-                    logoUrl: _church.logoUrl,
-                    initials: _church.initials,
-                    color: theme.primary,
-                    radius: 28,
+                  const SizedBox(height: 14),
+                  Text(
+                    _selectedChurch?.name ?? 'Gestion Église',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: theme.primary,
+                    ),
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 13.5),
+                  ),
+                  const SizedBox(height: 22),
+
+                  if (_screenMode == 'login') ...[
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                          value: 'member',
+                          label: Text('Session membre'),
+                          icon: Icon(Icons.person_outline),
+                        ),
+                        ButtonSegment(
+                          value: 'responsibility',
+                          label: Text('Responsabilité'),
+                          icon: Icon(Icons.admin_panel_settings_outlined),
+                        ),
+                      ],
+                      selected: {_sessionMode},
+                      onSelectionChanged: (s) => setState(() => _sessionMode = s.first),
+                    ),
+                    const SizedBox(height: 20),
+                    const Text('1. Identifier mon Église', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    Row(
                       children: [
-                        Text(
-                          widget.session.currentMember.fullName,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
+                        Expanded(
+                          child: TextField(
+                            controller: _churchCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Code ou nom de l\'Église',
+                              prefixIcon: Icon(Icons.church_outlined),
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _sessionBadgeText(),
-                          style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 56,
+                          height: 52,
+                          child: FilledButton(
+                            onPressed: _busy ? null : _findChurch,
+                            style: FilledButton.styleFrom(padding: EdgeInsets.zero),
+                            child: const Icon(Icons.search),
+                          ),
                         ),
                       ],
                     ),
-                  ),
+                    if (_selectedChurch != null) ...[
+                      const SizedBox(height: 8),
+                      Card(
+                        color: parseHexColor(_selectedChurch!.primaryColor, theme.primary).withValues(alpha: 0.08),
+                        child: ListTile(
+                          dense: true,
+                          leading: Icon(Icons.verified, color: theme.primary),
+                          title: Text(_selectedChurch!.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: Text('Code : ${_selectedChurch!.code} • ${_selectedChurch!.cellTerm}'),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    const Text('2. Authentification personnelle', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Adresse e-mail',
+                        prefixIcon: Icon(Icons.email_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _passwordCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Mot de passe sécurisé',
+                        prefixIcon: Icon(Icons.lock_outline),
+                      ),
+                    ),
+                    if (_sessionMode == 'responsibility') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _sessionCodeCtrl,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(
+                          labelText: 'Code session responsabilité (ex: EEMD-PAS-7K4M)',
+                          prefixIcon: Icon(Icons.badge_outlined),
+                        ),
+                      ),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+                    ],
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: _busy ? null : _login,
+                      child: _busy
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : Text(_sessionMode == 'responsibility' ? 'Ouvrir ma session responsabilité' : 'Se connecter'),
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton.icon(
+                      onPressed: () => setState(() {
+                        _screenMode = 'create';
+                        _error = null;
+                      }),
+                      icon: const Icon(Icons.add_business_outlined),
+                      label: const Text('Je suis pasteur : créer mon Église'),
+                    ),
+                  ] else if (_screenMode == 'create') ...[
+                    TextField(
+                      controller: _newChurchNameCtrl,
+                      decoration: const InputDecoration(labelText: 'Nom complet de l\'Église'),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _newChurchCodeCtrl,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: const InputDecoration(labelText: 'Code unique (ex: M001)'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: _newChurchInitialsCtrl,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: const InputDecoration(labelText: 'Initiales (ex: EEMD)'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _newChurchCellTermCtrl,
+                      decoration: const InputDecoration(labelText: 'Terme pour les cellules (ex: Groupe de maison)'),
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: _newTitheMode,
+                      decoration: const InputDecoration(labelText: 'Mode de gestion des dîmes'),
+                      items: const [
+                        DropdownMenuItem(value: 'nominatif', child: Text('Nominatif (suivi individuel)')),
+                        DropdownMenuItem(value: 'anonyme', child: Text('Anonyme (aucun nom associé)')),
+                      ],
+                      onChanged: (v) => setState(() => _newTitheMode = v ?? 'nominatif'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _newPastorNameCtrl,
+                      decoration: const InputDecoration(labelText: 'Nom complet du pasteur'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _newEmailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'E-mail du pasteur'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _newPasswordCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'Mot de passe (6+ caractères)'),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+                    ],
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: _busy ? null : _createChurch,
+                      child: _busy
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Text('Créer mon espace Église'),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _screenMode = 'login';
+                        _error = null;
+                      }),
+                      child: const Text('J\'ai déjà créé mon Église : me connecter'),
+                    ),
+                  ] else ...[
+                    Card(
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: Colors.green.shade200),
+                      ),
+                      color: Colors.green.shade50,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.check_circle, color: Colors.green.shade700),
+                                const SizedBox(width: 8),
+                                const Expanded(
+                                  child: Text(
+                                    'Espace Église créé avec succès !',
+                                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            _codeTile('Code de l\'Église', _createdChurchCode, theme.primary),
+                            _codeTile('Matricule du pasteur (rôle 01)', _createdMemberCode, Colors.indigo),
+                            if (_createdSessionCode.isNotEmpty)
+                              _codeTile('Code session responsabilité (aléatoire)', _createdSessionCode, Colors.green.shade800),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Conservez votre code de session en lieu sûr : il vous permettra de vous reconnecter dans l\'onglet Responsabilité.',
+                              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton.icon(
+                      onPressed: _createdSession == null
+                          ? null
+                          : () {
+                              Navigator.of(context).pushReplacement(
+                                MaterialPageRoute(builder: (_) => HomeScreen(session: _createdSession!)),
+                              );
+                            },
+                      icon: const Icon(Icons.arrow_forward),
+                      label: const Text('Accéder à ma session pasteur'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _screenMode = 'login';
+                        _error = null;
+                      }),
+                      child: const Text('Aller à la fiche de connexion'),
+                    ),
+                  ],
                 ],
               ),
             ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: Material(
-                color: Colors.black.withValues(alpha: 0.35),
-                shape: const CircleBorder(),
-                child: IconButton(
-                  tooltip: 'Changer la photo de bannière',
-                  icon: _uploadingBanner
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.photo_camera_outlined, color: Colors.white, size: 20),
-                  onPressed: _uploadingBanner ? null : _pickAndUploadBanner,
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
-
-  Widget _buildDashboardTab(ChurchThemeController theme) {
-    final fmt = NumberFormat('#,##0', 'fr_FR');
-    final s = _stats;
-
-    return RefreshIndicator(
-      onRefresh: _loadDashboard,
-      child: ListView(
-        padding: const
+}
