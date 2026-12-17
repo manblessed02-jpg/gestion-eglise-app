@@ -88,7 +88,7 @@ class _DiscussionsScreenState extends State<DiscussionsScreen> {
               leading: ChurchLogoAvatar(
                 logoUrl: widget.session.church.logoUrl,
                 initials: widget.session.church.initials,
-                color: widget.session.primaryColor,
+                color: Theme.of(context).colorScheme.primary,
                 radius: 22,
               ),
               title: Text(
@@ -199,9 +199,9 @@ class _ChatRoomScreenState extends State<_ChatRoomScreen> {
       final remHours = hours % 24;
       return 'Expire dans ${days}j ${remHours}h';
     }
-    if (hours >= 1) return 'Expire dans ${hours}h';
+    if (hours >= 1) return 'Expire dans $hours h';
     final mins = diff.inMinutes.clamp(1, 59);
-    return 'Expire dans ${mins} min';
+    return 'Expire dans $mins min';
   }
 
   Future<void> _deleteExpiredVoice(_JsonMap msg) async {
@@ -461,7 +461,7 @@ class _ChatRoomScreenState extends State<_ChatRoomScreen> {
   @override
   Widget build(BuildContext context) {
     final myUid = _service.currentUser?.id;
-    final primary = widget.session.primaryColor;
+    final primary = Theme.of(context).colorScheme.primary;
 
     return Scaffold(
       appBar: AppBar(
