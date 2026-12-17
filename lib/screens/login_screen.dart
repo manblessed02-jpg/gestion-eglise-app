@@ -86,6 +86,9 @@ class _LoginScreenState extends State<LoginScreen> {
       if (lower.contains('password should be at least') || lower.contains('weak_password')) {
         return 'Le mot de passe doit contenir au moins 6 caractères.';
       }
+      if (lower.contains('anonymous')) {
+        return 'Activez « Allow anonymous sign-ins » dans les paramètres Supabase.';
+      }
       return 'Impossible de valider votre compte. Vérifiez vos informations.';
     }
     final raw = e.toString().replaceFirst('Exception: ', '');
@@ -111,6 +114,10 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
+      if (Supabase.instance.client.auth.currentUser == null) {
+        await Supabase.instance.client.auth.signInAnonymously();
+      }
+
       final res = await Supabase.instance.client.rpc(
         'login_with_access_code',
         params: {'p_code': code},
@@ -120,10 +127,10 @@ class _LoginScreenState extends State<LoginScreen> {
         throw Exception('Code d\'accès invalide ou désactivé.');
       }
 
-      final churchMap = Map<String, dynamic>.from(res['church'] as Map);
-      final memberMap = Map<String, dynamic>.from(res['member'] as Map);
+      final churchMap = JsonMap.from(res['church'] as Map);
+      final memberMap = JsonMap.from(res['member'] as Map);
       final respRaw = res['responsibility'];
-      final respMap = respRaw is Map ? Map<String, dynamic>.from(respRaw) : null;
+      final respMap = respRaw is Map ? JsonMap.from(respRaw) : null;
       final sessionMode = (res['session_mode'] ?? 'member').toString();
 
       final church = ChurchModel.fromMap(churchMap);
