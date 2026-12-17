@@ -5,6 +5,8 @@ import '../services/messaging_service.dart';
 import '../services/supabase_service.dart';
 import '../widgets/common_widgets.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class VisitorsScreen extends StatefulWidget {
   final ActiveSessionContext session;
   const VisitorsScreen({super.key, required this.session});
@@ -16,9 +18,11 @@ class VisitorsScreen extends StatefulWidget {
 class _VisitorsScreenState extends State<VisitorsScreen> {
   final _service = SupabaseService();
   List<VisitorModel> _visitors = [];
-  List<Map<String, dynamic>> _regulars = [];
+  List<JsonMap> _regulars = [];
   List<CellModel> _cells = [];
   bool _loading = true;
+
+  bool get _usesCells => widget.session.church.usesCells;
 
   @override
   void initState() {
@@ -30,20 +34,59 @@ class _VisitorsScreenState extends State<VisitorsScreen> {
     setState(() => _loading = true);
     try {
       final res = await Future.wait([
-        _service.fetchVisitors(widget.session.church.id),
-        _service.fetchRegularVisitors(widget.session.church.id),
-        _service.fetchCells(widget.session.church.id),
+        _service
+            .fetchVisitors(widget.session.church.id)
+            .timeout(const Duration(seconds: 10)),
+        _service
+            .fetchRegularVisitors(widget.session.church.id)
+            .timeout(const Duration(seconds: 10)),
+        _usesCells
+            ? _service
+                .fetchCells(widget.session.church.id)
+                .timeout(const Duration(seconds: 10))
+            : Future.value(<CellModel>[]),
       ]);
       if (!mounted) return;
       setState(() {
         _visitors = res[0] as List<VisitorModel>;
-        _regulars = res[1] as List<Map<String, dynamic>>;
+        _regulars = res[1] as List<JsonMap>;
         _cells = res[2] as List<CellModel>;
         _loading = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _sendFollowupReportOneClick() async {
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final convertedCount =
+        _visitors.where((v) => v.status == 'converted').length;
+    final provisionalCount = _visitors.length - convertedCount;
+    try {
+      await _service.submitReport(
+        churchId: widget.session.church.id,
+        reportType: 'followup',
+        reportDate: today,
+        subject: 'Rapport de suivi des nouveaux venus — $today',
+        location: widget.session.church.name,
+        participantsCount: _visitors.length,
+        summary:
+            'Total fiches suivies : ${_visitors.length}\n'
+            '• Provisoires : $provisionalCount\n'
+            '• Réguliers à orienter : ${_regulars.length}\n'
+            '• Officialisés en membre : $convertedCount',
+        observations:
+            'Transmis en 1 clic par ${widget.session.currentMember.fullName}.',
+      );
+      if (mounted) {
+        showAppSnack(context, 'Rapport de suivi envoyé au pasteur.');
+      }
+    } catch (_) {
+      if (mounted) {
+        showAppSnack(context, 'Impossible d\'envoyer le rapport.', isError: true);
+      }
     }
   }
 
@@ -59,27 +102,57 @@ class _VisitorsScreenState extends State<VisitorsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Nouvelle fiche provisoire'),
         content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: firstCtrl, decoration: const InputDecoration(labelText: 'Prénoms *')),
-            const SizedBox(height: 8),
-            TextField(controller: lastCtrl, decoration: const InputDecoration(labelText: 'Nom *')),
-            const SizedBox(height: 8),
-            TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Téléphone')),
-            const SizedBox(height: 8),
-            TextField(controller: invitedCtrl, decoration: const InputDecoration(labelText: 'Invité par')),
-            const SizedBox(height: 8),
-            TextField(controller: quarterCtrl, decoration: const InputDecoration(labelText: 'Quartier')),
-            const SizedBox(height: 8),
-            TextField(controller: profCtrl, decoration: const InputDecoration(labelText: 'Fonction / métier')),
-          ]),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: firstCtrl,
+                decoration: const InputDecoration(labelText: 'Prénoms *'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: lastCtrl,
+                decoration: const InputDecoration(labelText: 'Nom *'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: phoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'Téléphone'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: invitedCtrl,
+                decoration: const InputDecoration(labelText: 'Invité par'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: quarterCtrl,
+                decoration: const InputDecoration(labelText: 'Quartier'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: profCtrl,
+                decoration: const InputDecoration(labelText: 'Fonction / métier'),
+              ),
+            ],
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enregistrer')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Enregistrer'),
+          ),
         ],
       ),
     );
-    if (ok == true && firstCtrl.text.trim().isNotEmpty && lastCtrl.text.trim().isNotEmpty) {
+    if (ok == true &&
+        firstCtrl.text.trim().isNotEmpty &&
+        lastCtrl.text.trim().isNotEmpty) {
       await _service.addVisitor(
         churchId: widget.session.church.id,
         firstName: firstCtrl.text,
@@ -95,40 +168,125 @@ class _VisitorsScreenState extends State<VisitorsScreen> {
   }
 
   Future<void> _convert(VisitorModel v) async {
-    if (_cells.isEmpty) {
-      showAppSnack(context, 'Créez d\'abord une ${widget.session.church.cellTerm}.', isError: true);
+    // Cas église sans cellule : officialisation directe sans bloquer.
+    if (!_usesCells || _cells.isEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Officialiser en membre'),
+          content: Text('Convertir ${v.fullName} en membre officiel ?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Convertir'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      try {
+        final res = await _service.registerMemberSafe(
+          churchId: widget.session.church.id,
+          firstName: v.firstName,
+          lastName: v.lastName,
+          phone: v.phone,
+          addressQuarter: v.addressQuarter,
+          commune: v.commune,
+          maritalStatus: v.maritalStatus,
+          profession: v.profession,
+        );
+        if (res['status'] == 'duplicate') {
+          if (mounted) {
+            showAppSnack(
+              context,
+              res['message']?.toString() ?? 'Doublon détecté.',
+              isError: true,
+            );
+          }
+          return;
+        }
+        await _service.client!
+            .from('visitors')
+            .update({'status': 'converted'})
+            .eq('id', v.id);
+        if (mounted) {
+          showAppSnack(
+            context,
+            'Inscrit officiellement ! Matricule : ${res['member_code']}',
+          );
+        }
+        _load();
+      } catch (_) {
+        if (mounted) {
+          showAppSnack(
+            context,
+            'Impossible de convertir ce visiteur.',
+            isError: true,
+          );
+        }
+      }
       return;
     }
+
+    // Cas église avec cellules : sélection obligatoire de la cellule/famille.
     String selectedCell = _cells.first.id;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           title: const Text('Officialiser en membre'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('Convertir ${v.fullName} en membre officiel sans doublon :'),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              initialValue: selectedCell,
-              decoration: InputDecoration(labelText: widget.session.church.cellTerm),
-              items: _cells.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
-              onChanged: (val) => setLocal(() => selectedCell = val ?? selectedCell),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Convertir ${v.fullName} en membre officiel sans doublon :'),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: selectedCell,
+                decoration: InputDecoration(
+                  labelText: widget.session.church.cellTerm,
+                ),
+                items: _cells
+                    .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                    .toList(),
+                onChanged: (val) => setLocal(() => selectedCell = val ?? selectedCell),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Annuler'),
             ),
-          ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Convertir')),
-        ],
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Convertir'),
+            ),
+          ],
         ),
       ),
     );
     if (ok == true) {
       try {
         final res = await _service.convertVisitorToMember(v.id, selectedCell);
-        if (mounted) showAppSnack(context, 'Inscrit officiellement ! Matricule : ${res['member_code']}');
+        if (mounted) {
+          showAppSnack(
+            context,
+            'Inscrit officiellement ! Matricule : ${res['member_code']}',
+          );
+        }
         _load();
-      } catch (e) {
-        if (mounted) showAppSnack(context, 'Erreur : $e', isError: true);
+      } catch (_) {
+        if (mounted) {
+          showAppSnack(
+            context,
+            'Impossible de convertir ce visiteur.',
+            isError: true,
+          );
+        }
       }
     }
   }
@@ -139,7 +297,17 @@ class _VisitorsScreenState extends State<VisitorsScreen> {
     final canConvert = widget.session.isPastor || widget.session.isCellLeader;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Suivi des nouveaux venus')),
+      appBar: AppBar(
+        title: const Text('Suivi des nouveaux venus'),
+        actions: [
+          if (!widget.session.isPastor)
+            IconButton(
+              tooltip: 'Envoyer le rapport au pasteur (1 clic)',
+              icon: const Icon(Icons.send),
+              onPressed: _sendFollowupReportOneClick,
+            ),
+        ],
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -156,10 +324,15 @@ class _VisitorsScreenState extends State<VisitorsScreen> {
                           const Row(children: [
                             Icon(Icons.notifications_active, color: Colors.deepOrange),
                             SizedBox(width: 8),
-                            Text('Nouveaux réguliers à orienter', style: TextStyle(fontWeight: FontWeight.bold)),
+                            Text(
+                              'Nouveaux réguliers à orienter',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
                           ]),
                           const SizedBox(height: 6),
-                          ..._regulars.map((r) => Text('• ${r['full_name']} (${r['recent_presences']}/${r['recent_meetings']} présences)')),
+                          ..._regulars.map((r) => Text(
+                                '• ${r['full_name']} (${r['recent_presences']}/${r['recent_meetings']} présences)',
+                              )),
                         ],
                       ),
                     ),
@@ -167,7 +340,11 @@ class _VisitorsScreenState extends State<VisitorsScreen> {
                   const SizedBox(height: 12),
                 ],
                 if (_visitors.isEmpty)
-                  const EmptyStateView(icon: Icons.person_add_alt_1_outlined, title: 'Aucun nouveau suivi', subtitle: 'Créez une fiche provisoire lors d\'une visite.')
+                  const EmptyStateView(
+                    icon: Icons.person_add_alt_1_outlined,
+                    title: 'Aucun nouveau suivi',
+                    subtitle: 'Créez une fiche provisoire lors d\'une visite.',
+                  )
                 else
                   ..._visitors.map((v) => Card(
                         margin: const EdgeInsets.only(bottom: 10),
@@ -179,11 +356,32 @@ class _VisitorsScreenState extends State<VisitorsScreen> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Expanded(child: Text(v.fullName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))),
-                                  StatusBadge(text: v.status == 'converted' ? 'Officialisé' : 'Provisoire', color: v.status == 'converted' ? Colors.green : Colors.orange),
+                                  Expanded(
+                                    child: Text(
+                                      v.fullName,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                      ),
+                                    ),
+                                  ),
+                                  StatusBadge(
+                                    text: v.status == 'converted'
+                                        ? 'Officialisé'
+                                        : 'Provisoire',
+                                    color: v.status == 'converted'
+                                        ? Colors.green
+                                        : Colors.orange,
+                                  ),
                                 ],
                               ),
-                              Text('1ère visite : ${v.firstVisitDate} • ${v.phone ?? 'Sans téléphone'}', style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600)),
+                              Text(
+                                '1ère visite : ${v.firstVisitDate} • ${v.phone ?? 'Sans téléphone'}',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
                               const SizedBox(height: 8),
                               Wrap(
                                 spacing: 6,
@@ -191,16 +389,38 @@ class _VisitorsScreenState extends State<VisitorsScreen> {
                                   ActionChip(
                                     label: const Text('P'),
                                     onPressed: () async {
-                                      await _service.logVisitorFollowup(churchId: widget.session.church.id, visitorId: v.id, date: DateFormat('yyyy-MM-dd').format(DateTime.now()), status: 'P');
-                                      if (context.mounted) showAppSnack(context, '${v.fullName} marqué Présent.');
+                                      await _service.logVisitorFollowup(
+                                        churchId: widget.session.church.id,
+                                        visitorId: v.id,
+                                        date: DateFormat('yyyy-MM-dd')
+                                            .format(DateTime.now()),
+                                        status: 'P',
+                                      );
+                                      if (context.mounted) {
+                                        showAppSnack(
+                                          context,
+                                          '${v.fullName} marqué Présent.',
+                                        );
+                                      }
                                       _load();
                                     },
                                   ),
                                   ActionChip(
                                     label: const Text('A'),
                                     onPressed: () async {
-                                      await _service.logVisitorFollowup(churchId: widget.session.church.id, visitorId: v.id, date: DateFormat('yyyy-MM-dd').format(DateTime.now()), status: 'A');
-                                      if (context.mounted) showAppSnack(context, '${v.fullName} marqué Absent.');
+                                      await _service.logVisitorFollowup(
+                                        churchId: widget.session.church.id,
+                                        visitorId: v.id,
+                                        date: DateFormat('yyyy-MM-dd')
+                                            .format(DateTime.now()),
+                                        status: 'A',
+                                      );
+                                      if (context.mounted) {
+                                        showAppSnack(
+                                          context,
+                                          '${v.fullName} marqué Absent.',
+                                        );
+                                      }
                                       _load();
                                     },
                                   ),
