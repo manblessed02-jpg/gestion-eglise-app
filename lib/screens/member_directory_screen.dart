@@ -5,6 +5,8 @@ import '../services/pdf_service.dart';
 import '../services/supabase_service.dart';
 import '../widgets/common_widgets.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class MemberDirectoryScreen extends StatefulWidget {
   final ActiveSessionContext session;
   const MemberDirectoryScreen({super.key, required this.session});
@@ -20,6 +22,8 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
   List<CellModel> _cells = [];
   bool _loading = true;
 
+  bool get _usesCells => widget.session.church.usesCells;
+
   @override
   void initState() {
     super.initState();
@@ -29,20 +33,25 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final results = await Future.wait([
-        _service.fetchMembers(widget.session.church.id),
-        _service.fetchCells(widget.session.church.id),
-      ]);
+      final membersFuture = _service
+          .fetchMembers(widget.session.church.id)
+          .timeout(const Duration(seconds: 10));
+      final cellsFuture = _usesCells
+          ? _service
+              .fetchCells(widget.session.church.id)
+              .timeout(const Duration(seconds: 10))
+          : Future.value(<CellModel>[]);
+      final results = await Future.wait([membersFuture, cellsFuture]);
       if (!mounted) return;
       setState(() {
         _members = results[0] as List<MembershipModel>;
         _cells = results[1] as List<CellModel>;
         _loading = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _loading = false);
-      showAppSnack(context, 'Erreur chargement : $e', isError: true);
+      showAppSnack(context, 'Impossible de charger les membres.', isError: true);
     }
   }
 
@@ -76,11 +85,21 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(controller: firstNameCtrl, decoration: const InputDecoration(labelText: 'Prénoms *')),
+                TextField(
+                  controller: firstNameCtrl,
+                  decoration: const InputDecoration(labelText: 'Prénoms *'),
+                ),
                 const SizedBox(height: 8),
-                TextField(controller: lastNameCtrl, decoration: const InputDecoration(labelText: 'Nom *')),
+                TextField(
+                  controller: lastNameCtrl,
+                  decoration: const InputDecoration(labelText: 'Nom *'),
+                ),
                 const SizedBox(height: 8),
-                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Téléphone')),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Téléphone'),
+                ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   initialValue: gender,
@@ -91,23 +110,38 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
                   ],
                   onChanged: (v) => setLocal(() => gender = v ?? 'H'),
                 ),
-                const SizedBox(height: 8),
-                if (_cells.isNotEmpty)
+                if (_usesCells && _cells.isNotEmpty) ...[
+                  const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
                     initialValue: cellId,
                     decoration: InputDecoration(labelText: widget.session.church.cellTerm),
-                    items: _cells.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
+                    items: _cells
+                        .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                        .toList(),
                     onChanged: (v) => setLocal(() => cellId = v),
                   ),
+                ],
                 const SizedBox(height: 8),
-                TextField(controller: quarterCtrl, decoration: const InputDecoration(labelText: 'Quartier')),
+                TextField(
+                  controller: quarterCtrl,
+                  decoration: const InputDecoration(labelText: 'Quartier'),
+                ),
                 const SizedBox(height: 8),
-                TextField(controller: communeCtrl, decoration: const InputDecoration(labelText: 'Commune')),
+                TextField(
+                  controller: communeCtrl,
+                  decoration: const InputDecoration(labelText: 'Commune'),
+                ),
                 const SizedBox(height: 8),
-                TextField(controller: professionCtrl, decoration: const InputDecoration(labelText: 'Fonction / métier')),
+                TextField(
+                  controller: professionCtrl,
+                  decoration: const InputDecoration(labelText: 'Fonction / métier'),
+                ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Consentement informations facultatives', style: TextStyle(fontSize: 12.5)),
+                  title: const Text(
+                    'Consentement informations facultatives',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
                   value: consent,
                   onChanged: (v) => setLocal(() => consent = v ?? false),
                 ),
@@ -115,7 +149,10 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Annuler'),
+            ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
               child: const Text('Enregistrer'),
@@ -137,7 +174,7 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
         commune: communeCtrl.text,
         profession: professionCtrl.text,
         consent: consent,
-        cellId: cellId,
+        cellId: _usesCells ? cellId : null,
       );
       if (!mounted) return;
       if (res['status'] == 'duplicate') {
@@ -146,14 +183,163 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
         showAppSnack(context, 'Membre créé — Matricule : ${res['member_code']}');
       }
       _load();
-    } catch (e) {
-      if (mounted) showAppSnack(context, 'Erreur : $e', isError: true);
+    } catch (_) {
+      if (mounted) {
+        showAppSnack(context, 'Impossible d\'enregistrer ce membre.', isError: true);
+      }
+    }
+  }
+
+  Future<void> _openEditMemberDialog(MembershipModel m) async {
+    final firstNameCtrl = TextEditingController(text: m.firstName ?? '');
+    final lastNameCtrl = TextEditingController(text: m.lastName ?? '');
+    final phoneCtrl = TextEditingController(text: m.phone ?? '');
+    final quarterCtrl = TextEditingController(text: m.addressQuarter ?? '');
+    final communeCtrl = TextEditingController(text: m.commune ?? '');
+    final professionCtrl = TextEditingController(text: m.profession ?? '');
+    String gender = (m.gender == 'F') ? 'F' : 'H';
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Modifier le membre'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: firstNameCtrl,
+                  decoration: const InputDecoration(labelText: 'Prénoms *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: lastNameCtrl,
+                  decoration: const InputDecoration(labelText: 'Nom *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Téléphone'),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: gender,
+                  decoration: const InputDecoration(labelText: 'Sexe'),
+                  items: const [
+                    DropdownMenuItem(value: 'H', child: Text('Homme')),
+                    DropdownMenuItem(value: 'F', child: Text('Femme')),
+                  ],
+                  onChanged: (v) => setLocal(() => gender = v ?? 'H'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: quarterCtrl,
+                  decoration: const InputDecoration(labelText: 'Quartier'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: communeCtrl,
+                  decoration: const InputDecoration(labelText: 'Commune'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: professionCtrl,
+                  decoration: const InputDecoration(labelText: 'Fonction / métier'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Enregistrer'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved != true) return;
+    final fn = firstNameCtrl.text.trim();
+    final ln = lastNameCtrl.text.trim();
+    final full = '$fn $ln'.trim();
+    if (full.isEmpty) return;
+
+    try {
+      await _service.updateMemberProfile(m.id, {
+        'first_name': fn,
+        'last_name': ln,
+        'full_name': full,
+        'phone': phoneCtrl.text.trim(),
+        'gender': gender,
+        'address_quarter': quarterCtrl.text.trim(),
+        'commune': communeCtrl.text.trim(),
+        'profession': professionCtrl.text.trim(),
+      });
+      if (mounted) showAppSnack(context, 'Fiche membre modifiée.');
+      _load();
+    } catch (_) {
+      if (mounted) {
+        showAppSnack(context, 'Impossible de modifier cette fiche.', isError: true);
+      }
+    }
+  }
+
+  Future<void> _deleteMember(MembershipModel m) async {
+    if (m.id == widget.session.currentMember.id) {
+      showAppSnack(context, 'Vous ne pouvez pas supprimer votre propre compte.', isError: true);
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Supprimer ce membre ?'),
+        content: Text(
+          'Voulez-vous supprimer « ${m.fullName} » (${m.memberCode}) ? '
+          'S\'il possède déjà un historique, il sera désactivé.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _service.client!.from('church_memberships').delete().eq('id', m.id);
+      if (mounted) showAppSnack(context, 'Membre supprimé.');
+      _load();
+    } catch (_) {
+      try {
+        await _service.updateMemberProfile(m.id, {'status': 'inactive'});
+        if (mounted) {
+          showAppSnack(context, 'Lié à un historique : membre désactivé.');
+        }
+        _load();
+      } catch (_) {
+        if (mounted) {
+          showAppSnack(context, 'Impossible de supprimer ce membre.', isError: true);
+        }
+      }
     }
   }
 
   Future<void> _openMemberDetails(MembershipModel m) async {
     final noteCtrl = TextEditingController();
-    List<Map<String, dynamic>> notes = [];
+    List<JsonMap> notes = [];
     if (widget.session.canAccessPastoralNotes) {
       try {
         notes = await _service.fetchPastoralNotes(widget.session.church.id, m.id);
@@ -161,6 +347,10 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
     }
 
     if (!mounted) return;
+    final readOnly = widget.session.isMembersReadOnly;
+    final canEdit = !readOnly && (widget.session.isPastor || widget.session.isSecretary);
+    final canDelete = widget.session.isPastor && m.id != widget.session.currentMember.id;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -173,13 +363,46 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
             children: [
               Text(m.fullName, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
-              StatusBadge(text: '${m.memberCode} • ${RoleCodes.label(m.roleCode)}', color: Colors.teal),
+              StatusBadge(
+                text: '${m.memberCode} • ${RoleCodes.label(m.roleCode)}',
+                color: m.status == 'inactive' ? Colors.grey : Colors.teal,
+              ),
               const SizedBox(height: 12),
-              if (m.phone != null) Text('Téléphone : ${m.phone}'),
+              if (m.phone != null && m.phone!.isNotEmpty) Text('Téléphone : ${m.phone}'),
               if (m.commune != null || m.addressQuarter != null)
-                Text('Localisation : ${[m.addressQuarter, m.commune].where((e) => (e ?? '').isNotEmpty).join(', ')}'),
-              if (m.profession != null) Text('Profession : ${m.profession}'),
-              if (_cells.isNotEmpty) ...[
+                Text(
+                  'Localisation : ${[m.addressQuarter, m.commune].where((e) => (e ?? '').isNotEmpty).join(', ')}',
+                ),
+              if (m.profession != null && m.profession!.isNotEmpty)
+                Text('Profession : ${m.profession}'),
+              if (canEdit || canDelete) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    if (canEdit)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Modifier'),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openEditMemberDialog(m);
+                        },
+                      ),
+                    if (canDelete)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('Supprimer'),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _deleteMember(m);
+                        },
+                      ),
+                  ],
+                ),
+              ],
+              if (!readOnly && _usesCells && _cells.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.swap_horiz),
@@ -192,7 +415,10 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
               ],
               if (widget.session.canAccessPastoralNotes) ...[
                 const SizedBox(height: 16),
-                const Text('Notes pastorales confidentielles (Pasteur uniquement)', style: TextStyle(fontWeight: FontWeight.bold)),
+                const Text(
+                  'Notes pastorales confidentielles (Pasteur uniquement)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 8),
                 ...notes.map((n) => Card(
                       color: Colors.amber.shade50,
@@ -215,8 +441,10 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
                       await _service.addPastoralNote(widget.session.church.id, m.id, noteCtrl.text);
                       if (ctx.mounted) Navigator.pop(ctx);
                       if (mounted) showAppSnack(context, 'Note pastorale enregistrée.');
-                    } catch (e) {
-                      if (mounted) showAppSnack(context, 'Erreur : $e', isError: true);
+                    } catch (_) {
+                      if (mounted) {
+                        showAppSnack(context, 'Impossible d\'enregistrer la note.', isError: true);
+                      }
                     }
                   },
                   child: const Text('Enregistrer la note'),
@@ -245,7 +473,9 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
               DropdownButtonFormField<String>(
                 initialValue: targetCellId,
                 decoration: InputDecoration(labelText: 'Nouvelle ${widget.session.church.cellTerm}'),
-                items: _cells.map((c) => DropdownMenuItem(value: c.id, child: Text(c.name))).toList(),
+                items: _cells
+                    .map((c) => DropdownMenuItem(value: c.id, child: Text(c.name)))
+                    .toList(),
                 onChanged: (v) => setLocal(() => targetCellId = v),
               ),
               const SizedBox(height: 8),
@@ -254,7 +484,10 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Envoyer la demande')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Envoyer la demande'),
+            ),
           ],
         ),
       ),
@@ -268,8 +501,10 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
           reason: reasonCtrl.text,
         );
         if (mounted) showAppSnack(context, 'Demande de transfert transmise au pasteur.');
-      } catch (e) {
-        if (mounted) showAppSnack(context, 'Erreur : $e', isError: true);
+      } catch (_) {
+        if (mounted) {
+          showAppSnack(context, 'Impossible d\'envoyer la demande.', isError: true);
+        }
       }
     }
   }
@@ -282,7 +517,11 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final canAdd = widget.session.isPastor || widget.session.isSecretary || widget.session.isCellLeader || widget.session.isDeptLeader;
+    final readOnly = widget.session.isMembersReadOnly;
+    final canAdd = !readOnly;
+    final canEdit = !readOnly && (widget.session.isPastor || widget.session.isSecretary);
+    final canDelete = widget.session.isPastor;
+
     return Scaffold(
       body: Column(
         children: [
@@ -294,21 +533,25 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
                   child: TextField(
                     controller: _searchCtrl,
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Rechercher nom, matricule ou téléphone',
-                      prefixIcon: Icon(Icons.search),
+                    decoration: InputDecoration(
+                      labelText: readOnly
+                          ? 'Rechercher (lecture seule)'
+                          : 'Rechercher nom, matricule ou téléphone',
+                      prefixIcon: const Icon(Icons.search),
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                IconButton.filledTonal(
-                  tooltip: 'Exporter en PDF',
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  onPressed: () => PdfService.shareMembersList(
-                    church: widget.session.church,
-                    members: _filtered,
+                if (widget.session.canExportPdf) ...[
+                  const SizedBox(width: 8),
+                  IconButton.filledTonal(
+                    tooltip: 'Exporter en PDF',
+                    icon: const Icon(Icons.picture_as_pdf_outlined),
+                    onPressed: () => PdfService.shareMembersList(
+                      church: widget.session.church,
+                      members: _filtered,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -329,10 +572,43 @@ class _MemberDirectoryScreenState extends State<MemberDirectoryScreen> {
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
                             child: ListTile(
-                              leading: CircleAvatar(child: Text(m.fullName.isNotEmpty ? m.fullName[0].toUpperCase() : '?')),
-                              title: Text(m.fullName, style: const TextStyle(fontWeight: FontWeight.w600)),
-                              subtitle: Text('${m.memberCode} • ${RoleCodes.label(m.roleCode)}'),
-                              trailing: const Icon(Icons.chevron_right),
+                              leading: CircleAvatar(
+                                child: Text(
+                                  m.fullName.isNotEmpty ? m.fullName[0].toUpperCase() : '?',
+                                ),
+                              ),
+                              title: Text(
+                                m.fullName,
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: Text(
+                                '${m.memberCode}'
+                                '${(m.phone ?? '').isNotEmpty ? ' • ${m.phone}' : ' • ${RoleCodes.label(m.roleCode)}'}'
+                                '${m.status == 'inactive' ? ' • Inactif' : ''}',
+                              ),
+                              trailing: (canEdit || canDelete)
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (canEdit)
+                                          IconButton(
+                                            tooltip: 'Modifier',
+                                            icon: const Icon(Icons.edit_outlined, size: 20),
+                                            onPressed: () => _openEditMemberDialog(m),
+                                          ),
+                                        if (canDelete && m.id != widget.session.currentMember.id)
+                                          IconButton(
+                                            tooltip: 'Supprimer',
+                                            icon: const Icon(
+                                              Icons.delete_outline,
+                                              size: 20,
+                                              color: Colors.red,
+                                            ),
+                                            onPressed: () => _deleteMember(m),
+                                          ),
+                                      ],
+                                    )
+                                  : const Icon(Icons.chevron_right),
                               onTap: () => _openMemberDetails(m),
                             ),
                           );
