@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../core/constants.dart';
+import 'package:flutter/services.dart';
 import '../core/theme_provider.dart';
 import '../models/models.dart';
 import '../services/local_cache_service.dart';
@@ -16,24 +16,35 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _service = SupabaseService();
+
+  // Connexion (fiche 1)
   final _churchCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _sessionCodeCtrl = TextEditingController();
 
-  // Création d'une nouvelle Église (Pasteur)
+  // Création d'une nouvelle Église / Pasteur (fiche 2 séparée)
   final _newChurchNameCtrl = TextEditingController();
   final _newChurchCodeCtrl = TextEditingController();
   final _newChurchInitialsCtrl = TextEditingController();
   final _newChurchCellTermCtrl = TextEditingController(text: 'Cellule');
   final _newPastorNameCtrl = TextEditingController();
+  final _newEmailCtrl = TextEditingController();
+  final _newPasswordCtrl = TextEditingController();
   String _newTitheMode = 'nominatif';
 
+  // 'login' | 'create' | 'created'
+  String _screenMode = 'login';
   String _sessionMode = 'member'; // 'member' | 'responsibility'
-  bool _createChurchMode = false;
   bool _busy = false;
   ChurchModel? _selectedChurch;
   String? _error;
+
+  // Données conservées pour la fiche récapitulative (fiche 3)
+  ActiveSessionContext? _createdSession;
+  String _createdChurchCode = '';
+  String _createdMemberCode = '';
+  String _createdSessionCode = '';
 
   @override
   void initState() {
@@ -51,6 +62,25 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _cacheChurch(ChurchModel church) async {
+    await LocalCacheService.saveLastChurch({
+      'id': church.id,
+      'name': church.name,
+      'code': church.code,
+      'initials': church.initials,
+      'logo_url': church.logoUrl,
+      'primary_color': church.primaryColor,
+      'accent_color': church.accentColor,
+      'background_color': church.backgroundColor,
+      'button_color': church.buttonColor,
+      'menu_color': church.menuColor,
+      'icon_color': church.iconColor,
+      'active_color': church.activeColor,
+      'cell_term': church.cellTerm,
+      'tithe_mode': church.titheMode,
+    });
+  }
+
   Future<void> _findChurch() async {
     if (_churchCtrl.text.trim().isEmpty) {
       setState(() => _error = 'Entrez le nom ou le code unique de votre Église.');
@@ -62,22 +92,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
     try {
       final church = await _service.findChurch(_churchCtrl.text);
-      await LocalCacheService.saveLastChurch({
-        'id': church.id,
-        'name': church.name,
-        'code': church.code,
-        'initials': church.initials,
-        'logo_url': church.logoUrl,
-        'primary_color': church.primaryColor,
-        'accent_color': church.accentColor,
-        'background_color': church.backgroundColor,
-        'button_color': church.buttonColor,
-        'menu_color': church.menuColor,
-        'icon_color': church.iconColor,
-        'active_color': church.activeColor,
-        'cell_term': church.cellTerm,
-        'tithe_mode': church.titheMode,
-      });
+      await _cacheChurch(church);
       if (!mounted) return;
       ChurchThemeScope.of(context).applyChurch(church);
       setState(() => _selectedChurch = church);
@@ -100,7 +115,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     if (_sessionMode == 'responsibility' && _sessionCodeCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'Saisissez également le code de session de responsabilité (ex: MEV-DEP-001).');
+      setState(() => _error = 'Saisissez également votre code de session (ex: EEMD-PAS-7K4M).');
       return;
     }
 
@@ -124,22 +139,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (_sessionMode == 'responsibility') {
         final inputCode = _sessionCodeCtrl.text.trim().toUpperCase();
-        // Le pasteur peut ouvrir son espace principal avec son code personnel ou un code session
-        if (membership.isPastor && inputCode == membership.memberCode.toUpperCase()) {
-          chosenResp = null;
-        } else {
-          for (final r in myResps) {
-            if (r.sessionCode.toUpperCase() == inputCode && r.active) {
-              chosenResp = r;
-              break;
-            }
+        for (final r in myResps) {
+          if (r.sessionCode.toUpperCase() == inputCode && r.active) {
+            chosenResp = r;
+            break;
           }
-          if (chosenResp == null && !membership.isPastor) {
-            await _service.signOut();
-            throw Exception(
-              'Code de session invalide, inactif ou non attribué à votre identité personnelle.',
-            );
-          }
+        }
+        // Rétrocompatibilité si le pasteur saisit son matricule personnel (ex: EEMD-01-0001)
+        if (chosenResp == null &&
+            !(membership.isPastor && inputCode == membership.memberCode.toUpperCase())) {
+          await _service.signOut();
+          throw Exception(
+            'Code de session invalide, inactif ou non attribué à votre identité personnelle.',
+          );
         }
       }
 
@@ -169,8 +181,8 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_newChurchNameCtrl.text.trim().isEmpty ||
         _newChurchCodeCtrl.text.trim().isEmpty ||
         _newChurchInitialsCtrl.text.trim().isEmpty ||
-        _emailCtrl.text.trim().isEmpty ||
-        _passwordCtrl.text.length < 6) {
+        _newEmailCtrl.text.trim().isEmpty ||
+        _newPasswordCtrl.text.length < 6) {
       setState(() => _error = 'Complétez tous les champs (mot de passe de 6 caractères minimum).');
       return;
     }
@@ -183,9 +195,9 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       // Tente d'inscrire le pasteur, sinon connexion si le compte existe déjà
       try {
-        await _service.signUp(_emailCtrl.text, _passwordCtrl.text);
+        await _service.signUp(_newEmailCtrl.text, _newPasswordCtrl.text);
       } catch (_) {}
-      await _service.signIn(_emailCtrl.text, _passwordCtrl.text);
+      await _service.signIn(_newEmailCtrl.text, _newPasswordCtrl.text);
 
       final res = await _service.createChurchWithPastor(
         name: _newChurchNameCtrl.text,
@@ -202,22 +214,42 @@ class _LoginScreenState extends State<LoginScreen> {
       if (membership == null) {
         throw Exception('Impossible de charger la fiche du pasteur.');
       }
+      final myResps = await _service.fetchMyResponsibilities(membership.id);
+      await _cacheChurch(church);
+
+      final generatedSessionCode = (res['session_code'] ?? '').toString();
+      final generatedMemberCode = (res['member_code'] ?? membership.memberCode).toString();
+      final generatedChurchCode = (res['code'] ?? church.code).toString();
+
+      ResponsibilitySessionModel? pastorResp;
+      for (final r in myResps) {
+        if (r.sessionCode.toUpperCase() == generatedSessionCode.toUpperCase() && r.active) {
+          pastorResp = r;
+          break;
+        }
+      }
 
       if (!mounted) return;
       ChurchThemeScope.of(context).applyChurch(church);
-      showAppSnack(context, 'Église créée ! Matricule pasteur : ${res['member_code']}');
 
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => HomeScreen(
-            session: ActiveSessionContext(
-              church: church,
-              currentMember: membership,
-              sessionMode: 'responsibility',
-            ),
-          ),
-        ),
-      );
+      setState(() {
+        _selectedChurch = church;
+        _churchCtrl.text = generatedChurchCode;
+        _emailCtrl.text = _newEmailCtrl.text.trim();
+        _sessionCodeCtrl.text = generatedSessionCode;
+        _sessionMode = 'responsibility';
+        _createdChurchCode = generatedChurchCode;
+        _createdMemberCode = generatedMemberCode;
+        _createdSessionCode = generatedSessionCode;
+        _createdSession = ActiveSessionContext(
+          church: church,
+          currentMember: membership,
+          sessionMode: 'responsibility',
+          activeResponsibility: pastorResp,
+          myResponsibilities: myResps,
+        );
+        _screenMode = 'created';
+      });
     } catch (e) {
       if (mounted) {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -225,6 +257,52 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _copyValue(String label, String value) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (mounted) {
+      showAppSnack(context, '$label copié : $value');
+    }
+  }
+
+  Widget _codeTile(String label, String value, Color accent) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+                const SizedBox(height: 2),
+                SelectableText(
+                  value,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.6,
+                    color: accent,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Copier',
+            onPressed: () => _copyValue(label, value),
+            icon: Icon(Icons.copy_rounded, color: accent),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -238,6 +316,8 @@ class _LoginScreenState extends State<LoginScreen> {
     _newChurchInitialsCtrl.dispose();
     _newChurchCellTermCtrl.dispose();
     _newPastorNameCtrl.dispose();
+    _newEmailCtrl.dispose();
+    _newPasswordCtrl.dispose();
     super.dispose();
   }
 
@@ -245,6 +325,12 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final theme = ChurchThemeScope.of(context);
     final configured = _service.isConfigured;
+
+    final subtitle = _screenMode == 'create'
+        ? 'Fiche de création de l\'Église et du compte pasteur'
+        : _screenMode == 'created'
+            ? 'Notez bien vos identifiants ci-dessous'
+            : 'Connectez-vous à votre espace sécurisé';
 
     return Scaffold(
       body: SafeArea(
@@ -288,16 +374,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _createChurchMode
-                        ? 'Créez l\'espace indépendant de votre Église'
-                        : 'Connectez-vous à votre espace sécurisé',
+                    subtitle,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.grey.shade600, fontSize: 13.5),
                   ),
                   const SizedBox(height: 22),
 
-                  if (!_createChurchMode) ...[
-                    // Sélecteur Session Membre / Session Responsabilité
+                  if (_screenMode == 'login') ...[
                     SegmentedButton<String>(
                       segments: const [
                         ButtonSegment(
@@ -378,7 +461,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         controller: _sessionCodeCtrl,
                         textCapitalization: TextCapitalization.characters,
                         decoration: const InputDecoration(
-                          labelText: 'Code session responsabilité (ex: MEV-DEP-001)',
+                          labelText: 'Code session responsabilité (ex: EEMD-PAS-7K4M)',
                           prefixIcon: Icon(Icons.badge_outlined),
                         ),
                       ),
@@ -397,13 +480,13 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 12),
                     TextButton.icon(
                       onPressed: () => setState(() {
-                        _createChurchMode = true;
+                        _screenMode = 'create';
                         _error = null;
                       }),
                       icon: const Icon(Icons.add_business_outlined),
                       label: const Text('Je suis pasteur : créer mon Église'),
                     ),
-                  ] else ...[
+                  ] else if (_screenMode == 'create') ...[
                     TextField(
                       controller: _newChurchNameCtrl,
                       decoration: const InputDecoration(labelText: 'Nom complet de l\'Église'),
@@ -415,7 +498,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           child: TextField(
                             controller: _newChurchCodeCtrl,
                             textCapitalization: TextCapitalization.characters,
-                            decoration: const InputDecoration(labelText: 'Code unique (ex: MEV2026)'),
+                            decoration: const InputDecoration(labelText: 'Code unique (ex: M001)'),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -423,7 +506,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           child: TextField(
                             controller: _newChurchInitialsCtrl,
                             textCapitalization: TextCapitalization.characters,
-                            decoration: const InputDecoration(labelText: 'Initiales (ex: MEV)'),
+                            decoration: const InputDecoration(labelText: 'Initiales (ex: EEMD)'),
                           ),
                         ),
                       ],
@@ -450,13 +533,13 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 10),
                     TextField(
-                      controller: _emailCtrl,
+                      controller: _newEmailCtrl,
                       keyboardType: TextInputType.emailAddress,
                       decoration: const InputDecoration(labelText: 'E-mail du pasteur'),
                     ),
                     const SizedBox(height: 10),
                     TextField(
-                      controller: _passwordCtrl,
+                      controller: _newPasswordCtrl,
                       obscureText: true,
                       decoration: const InputDecoration(labelText: 'Mot de passe (6+ caractères)'),
                     ),
@@ -473,10 +556,69 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     TextButton(
                       onPressed: () => setState(() {
-                        _createChurchMode = false;
+                        _screenMode = 'login';
                         _error = null;
                       }),
-                      child: const Text('Retour à la connexion'),
+                      child: const Text('J\'ai déjà créé mon Église : me connecter'),
+                    ),
+                  ] else ...[
+                    Card(
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: Colors.green.shade200),
+                      ),
+                      color: Colors.green.shade50,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.check_circle, color: Colors.green.shade700),
+                                const SizedBox(width: 8),
+                                const Expanded(
+                                  child: Text(
+                                    'Espace Église créé avec succès !',
+                                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            _codeTile('Code de l\'Église', _createdChurchCode, theme.primary),
+                            _codeTile('Matricule du pasteur (rôle 01)', _createdMemberCode, Colors.indigo),
+                            if (_createdSessionCode.isNotEmpty)
+                              _codeTile('Code session responsabilité (aléatoire)', _createdSessionCode, Colors.green.shade800),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Conservez votre code de session en lieu sûr : il vous permettra de vous reconnecter dans l\'onglet Responsabilité.',
+                              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton.icon(
+                      onPressed: _createdSession == null
+                          ? null
+                          : () {
+                              Navigator.of(context).pushReplacement(
+                                MaterialPageRoute(builder: (_) => HomeScreen(session: _createdSession!)),
+                              );
+                            },
+                      icon: const Icon(Icons.arrow_forward),
+                      label: const Text('Accéder à ma session pasteur'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _screenMode = 'login';
+                        _error = null;
+                      }),
+                      child: const Text('Aller à la fiche de connexion'),
                     ),
                   ],
                 ],
