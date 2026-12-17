@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../services/push_notification_service.dart';
 import '../core/constants.dart';
 import '../core/theme_provider.dart';
 import '../models/models.dart';
@@ -51,6 +52,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _church = widget.session.church;
     _loadDashboard();
+    PushNotificationService.registerSession(widget.session);
   }
 
   Future<void> _loadDashboard() async {
