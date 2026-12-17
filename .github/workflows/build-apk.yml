@@ -27,7 +27,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Générer Android et activer coreLibraryDesugaring
+      - name: Générer Android, permissions Internet et coreLibraryDesugaring
         run: |
           mkdir -p assets
           if [ ! -d "android" ]; then
@@ -36,6 +36,20 @@ jobs:
           rm -f test/widget_test.dart
           python3 - << 'EOF'
           import pathlib
+
+          manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          if manifest.exists():
+              m = manifest.read_text()
+              if "android.permission.INTERNET" not in m:
+                  m = m.replace(
+                      "<application",
+                      '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+                      '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <application',
+                      1,
+                  )
+              m = m.replace('android:label="gestion_eglise"', 'android:label="Gestion Église"')
+              manifest.write_text(m)
+
           kts = pathlib.Path("android/app/build.gradle.kts")
           grv = pathlib.Path("android/app/build.gradle")
           if kts.exists():
