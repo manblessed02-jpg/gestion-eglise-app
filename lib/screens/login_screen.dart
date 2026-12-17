@@ -589,6 +589,16 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: const Text('Aller à l\'écran de connexion'),
                     ),
                   ],
+                  const SizedBox(height: 28),
+                  Text(
+                    'Conçu par le Pasteur DOUKROU JEAN-VICTORIA',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.grey.shade500,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
                 ],
               ),
             ),
