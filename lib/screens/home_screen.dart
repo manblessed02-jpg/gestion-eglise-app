@@ -96,7 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return 'Pasteur — Administrateur principal';
     }
     if (_session.activeResponsibility != null) {
-      return '${ResponsibilityTypes.label(_session.activeResponsibility!.responsibilityType)} (${_session.activeResponsibility!.sessionCode})';
+      return '${_session.activeResponsibility!.title} (${_session.activeResponsibility!.sessionCode})';
     }
     return 'Session membre (${widget.session.currentMember.memberCode})';
   }
@@ -105,11 +105,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final theme = ChurchThemeScope.of(context);
     final showMembers = _session.canViewMembersTab;
+    final showAnnouncements = _session.canViewAnnouncementsTab;
 
     final pages = <Widget>[
       _buildDashboardTab(theme),
       if (showMembers) MemberDirectoryScreen(session: _session),
-      AnnouncementsScreen(session: _session),
+      if (showAnnouncements) AnnouncementsScreen(session: _session),
       DiscussionsScreen(session: _session),
       MemberProfileScreen(session: _session),
     ];
@@ -126,11 +127,12 @@ class _HomeScreenState extends State<HomeScreen> {
           selectedIcon: Icon(Icons.people),
           label: 'Membres',
         ),
-      const NavigationDestination(
-        icon: Icon(Icons.campaign_outlined),
-        selectedIcon: Icon(Icons.campaign),
-        label: 'Annonces',
-      ),
+      if (showAnnouncements)
+        const NavigationDestination(
+          icon: Icon(Icons.campaign_outlined),
+          selectedIcon: Icon(Icons.campaign),
+          label: 'Annonces',
+        ),
       const NavigationDestination(
         icon: Icon(Icons.forum_outlined),
         selectedIcon: Icon(Icons.forum),
@@ -201,7 +203,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final isOnlyDept = _session.isDeptLeader && !_session.isPastor;
     final isOnlyCell = _session.isCellLeader && !_session.isPastor;
     final isOnlySecretary = _session.isSecretary && !_session.isPastor;
-    final isSimpleMember = !_session.isResponsibilityMode && !_session.isPastor;
+    final isSimpleMember =
+        !_session.isResponsibilityMode && !_session.isPastor && !_session.isSecretary;
 
     final statCards = <Widget>[];
     if (s != null && !isSimpleMember) {
@@ -240,7 +243,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       }
-      if (_session.isPastor || isOnlySecretary || isOnlyUsher) {
+      if (_session.isPastor || isOnlyUsher) {
         statCards.add(
           StatCard(
             label: 'Cultes (30j)',
@@ -354,17 +357,16 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 10),
 
-          if (_session.isPastor ||
-              isOnlySecretary ||
-              isOnlyUsher ||
-              isOnlyDept ||
-              isOnlyCell)
+          // Pointage P/A/E retiré au Secrétaire (géré par Cellule/Famille, Département et Suivi).
+          if (_session.isPastor || isOnlyUsher || isOnlyDept || isOnlyCell)
             _moduleCard(
               icon: Icons.fact_check_outlined,
-              title: isOnlyUsher ? 'Comptage des cultes' : 'Présences & Comptage des cultes',
+              title: isOnlyUsher
+                  ? 'Comptage des cultes'
+                  : 'Présences P/A/E & Relances',
               subtitle: isOnlyUsher
                   ? 'Comptage Hommes, Femmes, Enfants, Visiteurs'
-                  : 'Pointage nominatif P/A/E et fréquentation',
+                  : 'Pointage nominatif P/A/E et relance des membres',
               color: theme.primary,
               onTap: () => Navigator.push(
                 context,
@@ -376,9 +378,11 @@ class _HomeScreenState extends State<HomeScreen> {
             _moduleCard(
               icon: Icons.person_add_alt_1_outlined,
               title: 'Suivi des nouveaux venus',
-              subtitle: _church.usesCells
-                  ? 'Fiches provisoires, régularité & intégration en ${_church.cellTerm}'
-                  : 'Fiches provisoires, régularité & intégration',
+              subtitle: isOnlyFollowup
+                  ? 'Pointage P/A/E, alerte 2 mois & rapports des familles'
+                  : (_church.usesCells
+                      ? 'Fiches provisoires, régularité & intégration en ${_church.cellTerm}'
+                      : 'Fiches provisoires, régularité & intégration'),
               color: Colors.deepOrange,
               onTap: () => Navigator.push(
                 context,
@@ -408,7 +412,9 @@ class _HomeScreenState extends State<HomeScreen> {
             _moduleCard(
               icon: Icons.calendar_month_outlined,
               title: 'Planning des cultes',
-              subtitle: 'Tableau Date | Dirigeant | Prédicateur',
+              subtitle: _session.isSecretary
+                  ? 'Création & publication automatique aux intervenants'
+                  : 'Tableau Date | Dirigeant | Prédicateur',
               color: Colors.indigo,
               onTap: () => Navigator.push(
                 context,
@@ -423,11 +429,19 @@ class _HomeScreenState extends State<HomeScreen> {
               isOnlyCell ||
               isOnlyFollowup)
             _moduleCard(
-              icon: Icons.description_outlined,
-              title: 'Rapports d\'activités',
+              icon: isOnlySecretary
+                  ? Icons.menu_book_outlined
+                  : Icons.description_outlined,
+              title: isOnlySecretary
+                  ? 'Comptes rendus de réunion'
+                  : (isOnlyFollowup
+                      ? 'Rapports de suivi & familles'
+                      : 'Rapports d\'activités'),
               subtitle: _session.isPastor
                   ? 'Réception, validation & impression PDF'
-                  : 'Envoi en 1 clic au pasteur & suivi du statut',
+                  : (isOnlySecretary
+                      ? 'Rédiger & publier les résumés aux responsables'
+                      : 'Envoi en 1 clic au pasteur & suivi du statut'),
               color: theme.accent,
               onTap: () => Navigator.push(
                 context,
@@ -451,7 +465,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _moduleCard(
               icon: Icons.palette_outlined,
               title: 'Identité visuelle & Paramètres',
-              subtitle: 'Logo, couleurs, cellules, dîmes & seuils de suivi',
+              subtitle: 'Logo (pasteur uniquement), couleurs, cellules & dîmes',
               color: theme.primary,
               onTap: () async {
                 await Navigator.push(
