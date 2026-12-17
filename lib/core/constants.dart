@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Codes de rôle officiels pour les matricules `[INITIALES]-[ROLE]-[NUMERO]`.
+/// Codes de rôle officiels pour les matricules `[CODE]-[ROLE]-[4 ALÉA]`.
 class RoleCodes {
   static const String pastor = '01';
   static const String secretary = '02';
@@ -33,7 +33,7 @@ class ResponsibilityTypes {
   static const String ordreAccueil = 'ordre_accueil';
   static const String suiviNouveaux = 'suivi_nouveaux';
 
-  static const List<Map<String, String>> all = [
+  static const List> all = [
     {'value': secretaire, 'label': 'Secrétaire'},
     {'value': tresorier, 'label': 'Trésorier'},
     {'value': departement, 'label': 'Responsable de département'},
@@ -71,9 +71,37 @@ class ResponsibilityTypes {
   }
 }
 
+/// Départements par défaut prêts à être activés par le pasteur (non créés d'office).
+class DefaultDepartments {
+  static const List> presets = [
+    {'name': 'Jeunesse', 'type': ResponsibilityTypes.departement},
+    {'name': 'Femmes', 'type': ResponsibilityTypes.departement},
+    {'name': 'Hommes', 'type': ResponsibilityTypes.departement},
+    {'name': 'Enfants / École du dimanche', 'type': ResponsibilityTypes.departement},
+    {'name': 'Louange & Adoration (Chorale)', 'type': ResponsibilityTypes.departement},
+    {'name': 'Intercession & Prière', 'type': ResponsibilityTypes.departement},
+    {'name': 'Évangélisation & Mission', 'type': ResponsibilityTypes.departement},
+    {'name': 'Enseignement & Formation', 'type': ResponsibilityTypes.departement},
+    {'name': 'Action sociale & Diaconat', 'type': ResponsibilityTypes.departement},
+    {'name': 'Médias, Sonorisation & Technique', 'type': ResponsibilityTypes.departement},
+    {'name': 'Protocole, Ordre & Accueil', 'type': ResponsibilityTypes.ordreAccueil},
+    {'name': 'Suivi des nouveaux venus', 'type': ResponsibilityTypes.suiviNouveaux},
+  ];
+
+  static String typeForName(String name) {
+    final normalized = name.trim().toLowerCase();
+    for (final item in presets) {
+      if (item['name']!.toLowerCase() == normalized) {
+        return item['type']!;
+      }
+    }
+    return ResponsibilityTypes.departement;
+  }
+}
+
 /// Catégories financières (Entrées & Sorties).
 class FinanceCategories {
-  static const List<Map<String, String>> income = [
+  static const List> income = [
     {'value': 'dimes', 'label': 'Dîmes'},
     {'value': 'offrandes', 'label': 'Offrandes'},
     {'value': 'actions_de_grace', 'label': 'Actions de grâce'},
@@ -81,7 +109,7 @@ class FinanceCategories {
     {'value': 'projets', 'label': 'Contributions aux projets'},
   ];
 
-  static const List<Map<String, String>> expense = [
+  static const List> expense = [
     {'value': 'charges', 'label': 'Charges'},
     {'value': 'materiel', 'label': 'Matériel'},
     {'value': 'social', 'label': 'Actions sociales'},
