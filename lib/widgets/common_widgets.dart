@@ -20,17 +20,9 @@ class ChurchLogoAvatar extends StatelessWidget {
     return CircleAvatar(
       radius: radius,
       backgroundColor: Colors.white,
-      backgroundImage: hasLogo ? NetworkImage(logoUrl!) : null,
-      child: hasLogo
-          ? null
-          : Text(
-              initials.isEmpty ? 'EG' : initials.toUpperCase(),
-              style: TextStyle(
-                color: color,
-                fontWeight: FontWeight.bold,
-                fontSize: radius * 0.55,
-              ),
-            ),
+      backgroundImage: hasLogo
+          ? NetworkImage(logoUrl!)
+          : const AssetImage('assets/default_logo.png') as ImageProvider,
     );
   }
 }
