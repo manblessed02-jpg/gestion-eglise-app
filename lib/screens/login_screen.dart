@@ -63,6 +63,67 @@ class _LoginScreenState extends State<LoginScreen> {
     _loadCachedChurch();
   }
 
+  /// Traduit les erreurs techniques Supabase/réseau en messages simples et clairs.
+  String _friendlyError(Object e) {
+    if (e is PostgrestException) {
+      final msg = e.message;
+      final lower = msg.toLowerCase();
+      if (e.code == '23505' || lower.contains('churches_code_key')) {
+        return 'Ce code d\'Église existe déjà. Si c\'est la vôtre, allez sur « Me connecter » ; sinon choisissez un autre code (ex. M002).';
+      }
+      if (lower.contains('aucune fiche membre') ||
+          lower.contains('déjà liée') ||
+          lower.contains('authentification requise')) {
+        return msg;
+      }
+      return msg.isNotEmpty
+          ? msg
+          : 'Une erreur est survenue lors de l\'enregistrement. Veuillez réessayer.';
+    }
+
+    if (e is AuthException) {
+      final lower = e.message.toLowerCase();
+      if (lower.contains('invalid login credentials') ||
+          lower.contains('invalid_credentials')) {
+        return 'E-mail ou mot de passe incorrect. Vérifiez votre saisie avec l\'œil, ou appuyez sur « Première connexion ? Activer mon compte ».';
+      }
+      if (lower.contains('email not confirmed')) {
+        return 'Votre adresse e-mail n\'est pas encore confirmée. Ouvrez le message reçu dans votre boîte mail et cliquez sur le lien.';
+      }
+      if (lower.contains('already registered') || lower.contains('already exists')) {
+        return 'Un compte existe déjà avec cet e-mail. Essayez de vous connecter directement.';
+      }
+      if (lower.contains('password should be at least') || lower.contains('weak_password')) {
+        return 'Votre mot de passe doit contenir au moins 6 caractères.';
+      }
+      if (lower.contains('rate limit') || lower.contains('too many requests')) {
+        return 'Trop de tentatives en peu de temps. Patientez une minute avant de réessayer.';
+      }
+      if (lower.contains('socketfailed') ||
+          lower.contains('failed host lookup') ||
+          lower.contains('clientexception')) {
+        return 'Impossible de contacter le serveur. Vérifiez votre connexion Internet et réessayez.';
+      }
+      return 'Impossible de vous authentifier. Vérifiez vos informations et réessayez.';
+    }
+
+    final raw = e.toString().replaceFirst('Exception: ', '');
+    final lower = raw.toLowerCase();
+    if (lower.contains('socketfailed') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('clientexception')) {
+      return 'Pas de connexion Internet. Vérifiez votre réseau et réessayez.';
+    }
+    if (lower.contains('churches_code_key') || lower.contains('23505')) {
+      return 'Ce code d\'Église existe déjà. Allez sur « Me connecter » ou choisissez un autre code.';
+    }
+    if (lower.contains('invalid login credentials') ||
+        lower.contains('invalid_credentials')) {
+      return 'E-mail ou mot de passe incorrect. Vérifiez votre saisie avec l\'œil, ou utilisez « Première connexion ? Activer mon compte ».';
+    }
+    return raw;
+  }
+
   Future<void> _loadCachedChurch() async {
     final cached = await LocalCacheService.getLastChurch();
     if (cached != null && mounted) {
@@ -109,7 +170,7 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _selectedChurch = church);
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => _error = _friendlyError(e));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -118,7 +179,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _login() async {
     if (_selectedChurch == null) {
-      setState(() => _error = 'Recherchez d\'abord votre Église.');
+      setState(() => _error = 'Appuyez d\'abord sur la loupe verte pour sélectionner votre Église.');
       return;
     }
     if (_emailCtrl.text.trim().isEmpty || _passwordCtrl.text.isEmpty) {
@@ -142,7 +203,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (membership == null) {
         await _service.signOut();
-        throw Exception('Ce compte personnel n\'est pas rattaché à cette Église.');
+        throw Exception('Ce compte n\'est pas encore inscrit dans cette Église.');
       }
 
       final myResps = await _service.fetchMyResponsibilities(membership.id);
@@ -160,7 +221,7 @@ class _LoginScreenState extends State<LoginScreen> {
             !(membership.isPastor && inputCode == membership.memberCode.toUpperCase())) {
           await _service.signOut();
           throw Exception(
-            'Code de session invalide, inactif ou non attribué à votre identité personnelle.',
+            'Code de session incorrect, désactivé ou non attribué à votre compte.',
           );
         }
       }
@@ -180,7 +241,7 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => _error = _friendlyError(e));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -189,7 +250,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _activateAccount() async {
     if (_selectedChurch == null) {
-      setState(() => _error = 'Recherchez d\'abord votre Église avec son code (ex: M001).');
+      setState(() => _error = 'Appuyez d\'abord sur la loupe verte pour sélectionner votre Église (ex: M001).');
       return;
     }
     if (_activateEmailCtrl.text.trim().isEmpty || _activatePasswordCtrl.text.length < 6) {
@@ -233,7 +294,7 @@ class _LoginScreenState extends State<LoginScreen> {
         await _service.signOut();
       } catch (_) {}
       if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => _error = _friendlyError(e));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -314,7 +375,7 @@ class _LoginScreenState extends State<LoginScreen> {
       });
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => _error = _friendlyError(e));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -470,7 +531,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: const Padding(
                         padding: EdgeInsets.all(12),
                         child: Text(
-                          'Serveur Supabase non configuré dans cette compilation. Renseignez SUPABASE_URL et SUPABASE_ANON_KEY dans les Secrets GitHub Actions.',
+                          'Serveur non configuré dans cette version de l\'application.',
                           style: TextStyle(fontSize: 12.5),
                         ),
                       ),
