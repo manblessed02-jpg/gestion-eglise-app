@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import 'constants.dart';
 
-/// Contrôleur de thème dynamique isolé par Église.
-/// Chaque Église applique automatiquement son logo, ses couleurs principales,
-/// secondaires, boutons, menus, icônes, éléments actifs et arrière-plans.
+/// Contrôleur de thème dynamique isolé par Église et personnalisable par session.
+/// Chaque utilisateur peut choisir ses couleurs et sa bannière personnelle
+/// (enregistrées localement par session), tandis que le logo de l'Église
+/// reste commun et modifiable uniquement par le pasteur.
 class ChurchThemeController extends ChangeNotifier {
   static const Color defaultPrimary = Color(0xFF0F766E);
   static const Color defaultAccent = Color(0xFFF59E0B);
@@ -19,6 +21,8 @@ class ChurchThemeController extends ChangeNotifier {
   Color _activeColor = defaultAccent;
   String? _logoUrl;
   String _churchName = 'Gestion Église';
+  String? _sessionBannerUrl;
+  String? _activeSessionKey;
 
   Color get primary => _primary;
   Color get accent => _accent;
@@ -29,6 +33,10 @@ class ChurchThemeController extends ChangeNotifier {
   Color get activeColor => _activeColor;
   String? get logoUrl => _logoUrl;
   String get churchName => _churchName;
+  String? get sessionBannerUrl => _sessionBannerUrl;
+
+  String _prefKey(String sessionKey, String field) =>
+      'session_theme_${sessionKey}_$field';
 
   void applyChurch(ChurchModel church) {
     _primary = parseHexColor(church.primaryColor, defaultPrimary);
@@ -41,6 +49,88 @@ class ChurchThemeController extends ChangeNotifier {
     _logoUrl = church.logoUrl;
     _churchName = church.name;
     notifyListeners();
+  }
+
+  Future<void> loadSessionTheme(String sessionKey) async {
+    _activeSessionKey = sessionKey;
+    final prefs = await SharedPreferences.getInstance();
+    final savedPrimary = prefs.getString(_prefKey(sessionKey, 'primary'));
+    final savedAccent = prefs.getString(_prefKey(sessionKey, 'accent'));
+    final savedBg = prefs.getString(_prefKey(sessionKey, 'bg'));
+    final savedBanner = prefs.getString(_prefKey(sessionKey, 'banner'));
+
+    bool changed = false;
+    if (savedPrimary != null && savedPrimary.isNotEmpty) {
+      _primary = parseHexColor(savedPrimary, _primary);
+      _buttonColor = _primary;
+      _iconColor = _primary;
+      changed = true;
+    }
+    if (savedAccent != null && savedAccent.isNotEmpty) {
+      _accent = parseHexColor(savedAccent, _accent);
+      _activeColor = _accent;
+      changed = true;
+    }
+    if (savedBg != null && savedBg.isNotEmpty) {
+      _background = parseHexColor(savedBg, _background);
+      changed = true;
+    }
+    if (savedBanner != _sessionBannerUrl) {
+      _sessionBannerUrl = (savedBanner != null && savedBanner.isNotEmpty)
+          ? savedBanner
+          : null;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  Future<void> saveSessionColors({
+    required String sessionKey,
+    required Color primary,
+    required Color accent,
+    required Color background,
+  }) async {
+    _activeSessionKey = sessionKey;
+    _primary = primary;
+    _accent = accent;
+    _background = background;
+    _buttonColor = primary;
+    _iconColor = primary;
+    _activeColor = accent;
+    notifyListeners();
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefKey(sessionKey, 'primary'), colorToHex(primary));
+    await prefs.setString(_prefKey(sessionKey, 'accent'), colorToHex(accent));
+    await prefs.setString(_prefKey(sessionKey, 'bg'), colorToHex(background));
+  }
+
+  Future<void> saveSessionBanner({
+    required String sessionKey,
+    required String? bannerUrl,
+  }) async {
+    _activeSessionKey = sessionKey;
+    _sessionBannerUrl =
+        (bannerUrl != null && bannerUrl.trim().isNotEmpty) ? bannerUrl : null;
+    notifyListeners();
+
+    final prefs = await SharedPreferences.getInstance();
+    if (_sessionBannerUrl == null) {
+      await prefs.remove(_prefKey(sessionKey, 'banner'));
+    } else {
+      await prefs.setString(_prefKey(sessionKey, 'banner'), _sessionBannerUrl!);
+    }
+  }
+
+  Future<void> clearSessionColors(
+    String sessionKey,
+    ChurchModel church,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefKey(sessionKey, 'primary'));
+    await prefs.remove(_prefKey(sessionKey, 'accent'));
+    await prefs.remove(_prefKey(sessionKey, 'bg'));
+    applyChurch(church);
   }
 
   void applyPreview({
@@ -72,8 +162,12 @@ class ChurchThemeController extends ChangeNotifier {
     _activeColor = defaultAccent;
     _logoUrl = null;
     _churchName = 'Gestion Église';
+    _sessionBannerUrl = null;
+    _activeSessionKey = null;
     notifyListeners();
   }
+
+  String? get activeSessionKey => _activeSessionKey;
 
   ThemeData buildTheme() {
     final scheme = ColorScheme.fromSeed(
