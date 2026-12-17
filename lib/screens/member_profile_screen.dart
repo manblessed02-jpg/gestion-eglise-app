@@ -70,7 +70,7 @@ class _MemberProfileScreenState extends State<MemberProfileScreen> {
     _professionCtrl = TextEditingController(text: m.profession ?? '');
     _consent = m.consentOptionalData;
     _photoUrl = m.photoUrl;
-    _bannerUrl = widget.session.church.bannerUrl;
+    _bannerUrl = null;
   }
 
   @override
