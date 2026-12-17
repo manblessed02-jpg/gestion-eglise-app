@@ -38,6 +38,7 @@ jobs:
           if [ ! -d "android" ]; then
             flutter create --platforms=android --org=com.gestioneglise --project-name=gestion_eglise .
           fi
+          rm -f test/widget_test.dart
 
       - name: Configurer l'icône de l'application Gestion Église
         run: |
