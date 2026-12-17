@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 /// Stockage local sur le téléphone pour conserver l'identité de l'Église,
 /// le dernier code d'accès utilisé et une sauvegarde locale JSON.
 class LocalCacheService {
@@ -9,17 +11,17 @@ class LocalCacheService {
   static const String _backupPrefix = 'church_backup_';
   static const String _backupDatePrefix = 'church_backup_date_';
 
-  static Future<void> saveLastChurch(Map<String, dynamic> churchMap) async {
+  static Future<void> saveLastChurch(JsonMap churchMap) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_lastChurchKey, jsonEncode(churchMap));
   }
 
-  static Future?> getLastChurch() async {
+  static Future<JsonMap?> getLastChurch() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_lastChurchKey);
     if (raw == null || raw.isEmpty) return null;
     try {
-      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      return JsonMap.from(jsonDecode(raw) as Map);
     } catch (_) {
       return null;
     }
@@ -40,18 +42,18 @@ class LocalCacheService {
     return prefs.getString(_lastAccessCodeKey);
   }
 
-  static Future<void> saveLocalBackup(String churchId, Map<String, dynamic> backup) async {
+  static Future<void> saveLocalBackup(String churchId, JsonMap backup) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('$_backupPrefix$churchId', jsonEncode(backup));
     await prefs.setString('$_backupDatePrefix$churchId', DateTime.now().toIso8601String());
   }
 
-  static Future?> getLocalBackup(String churchId) async {
+  static Future<JsonMap?> getLocalBackup(String churchId) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('$_backupPrefix$churchId');
     if (raw == null || raw.isEmpty) return null;
     try {
-      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      return JsonMap.from(jsonDecode(raw) as Map);
     } catch (_) {
       return null;
     }
