@@ -1,14 +1,16 @@
 name: Build Android APK
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Récupérer le code source
         uses: actions/checkout@v4
@@ -25,27 +27,28 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Préparer les dossiers Android et assets
+      - name: Vérifier que les secrets Supabase sont définis
         run: |
-          mkdir -p assets
-          rm -f test/widget_test.dart
-          if [ ! -d "android" ]; then
-            flutter create --platforms=android .
-            rm -f test/widget_test.dart
+          if [ -z "${{ secrets.SUPABASE_URL }}" ] || [ -z "${{ secrets.SUPABASE_ANON_KEY }}" ]; then
+            echo "::warning::Les secrets SUPABASE_URL et SUPABASE_ANON_KEY ne sont pas encore configurés. L'APK sera compilé en mode démonstration/configuration."
           fi
 
-      - name: Remplacer l'icône Flutter par le logo principal
+      - name: Générer les dossiers natifs Android si absents
         run: |
-          python3 -m pip install --quiet pillow
-          python3 - << 'EOF'
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android --org=com.gestioneglise --project-name=gestion_eglise .
+          fi
+
+      - name: Configurer l'icône de l'application Gestion Église
+        run: |
+          if [ -f "assets/default_logo.png" ]; then
+            python3 -m pip install --quiet pillow
+            python3 - << 'EOF'
           import os
           from PIL import Image
 
-          logo_path = "assets/default_logo.png"
-          if not os.path.exists(logo_path):
-              raise FileNotFoundError(f"Logo introuvable : {logo_path}")
-
-          src = Image.open(logo_path).convert("RGBA")
+          src = "assets/default_logo.png"
+          img = Image.open(src).convert("RGBA")
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -53,93 +56,125 @@ jobs:
               "mipmap-xxhdpi": 144,
               "mipmap-xxxhdpi": 192,
           }
-
-          anydpi = "android/app/src/main/res/mipmap-anydpi-v26"
-          if os.path.isdir(anydpi):
-              for f in os.listdir(anydpi):
-                  if f.startswith("ic_launcher"):
-                      os.remove(os.path.join(anydpi, f))
-
-          for folder, size in sizes.items():
+          for folder, px in sizes.items():
               out_dir = os.path.join("android/app/src/main/res", folder)
               os.makedirs(out_dir, exist_ok=True)
-              canvas = Image.new("RGBA", (size, size), (255, 255, 255, 255))
-              pad = int(size * 0.08)
-              inner = max(1, size - 2 * pad)
-              resized = src.copy()
-              resized.thumbnail((inner, inner), Image.Resampling.LANCZOS)
-              x = (size - resized.width) // 2
-              y = (size - resized.height) // 2
-              canvas.alpha_composite(resized, (x, y))
-              rgb = canvas.convert("RGB")
-              rgb.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
-              rgb.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+              resized = img.resize((px, px), Image.Resampling.LANCZOS)
+              resized.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+          print("Icônes Android générées avec succès.")
+          EOF
+          else
+            echo "::warning::assets/default_logo.png introuvable, icône par défaut conservée."
+          fi
 
-          print("Icônes Android générées avec succès depuis assets/default_logo.png")
+      - name: Configurer AndroidManifest.xml (nom + permissions réseau & micro)
+        run: |
+          python3 - << 'EOF'
+          import re
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          perms = [
+              'android.permission.INTERNET',
+              'android.permission.ACCESS_NETWORK_STATE',
+              'android.permission.RECORD_AUDIO',
+          ]
+          missing = [
+              f'    <uses-permission android:name="{p}"/>'
+              for p in perms
+              if p not in content
+          ]
+          if missing:
+              block = "\n".join(missing) + "\n"
+              content = content.replace("<application", block + "    <application", 1)
+
+          content = re.sub(
+              r'android:label="[^"]*"',
+              'android:label="Gestion Église"',
+              content,
+              count=1,
+          )
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(content)
+          print("AndroidManifest.xml mis à jour.")
           EOF
 
-      - name: Configurer permissions Internet, nom de l'app et Gradle
+      - name: Activer coreLibraryDesugaring et désactiver lint bloquant
         run: |
           python3 - << 'EOF'
           import os, re
 
-          manifest_path = "android/app/src/main/AndroidManifest.xml"
-          with open(manifest_path, "r", encoding="utf-8") as f:
-              m = f.read()
+          for path in ("android/app/build.gradle.kts", "android/app/build.gradle"):
+              if not os.path.exists(path):
+                  continue
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+              is_kts = path.endswith(".kts")
 
-          for perm in [
-              'android.permission.INTERNET',
-              'android.permission.ACCESS_NETWORK_STATE',
-          ]:
-              tag = f'<uses-permission android:name="{perm}"/>'
-              if perm not in m:
-                  m = m.replace("<application", f"    {tag}\n    <application", 1)
+              if is_kts:
+                  if "isCoreLibraryDesugaringEnabled" not in text:
+                      text = re.sub(
+                          r"(compileOptions\s*\{)",
+                          r"\1\n        isCoreLibraryDesugaringEnabled = true",
+                          text,
+                          count=1,
+                      )
+                  if "coreLibraryDesugaring(" not in text:
+                      if "dependencies {" in text:
+                          text = text.replace(
+                              "dependencies {",
+                              'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")',
+                              1,
+                          )
+                      else:
+                          text += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+                  if "checkReleaseBuilds = false" not in text:
+                      text = re.sub(
+                          r"(android\s*\{)",
+                          r"\1\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }",
+                          text,
+                          count=1,
+                      )
+              else:
+                  if "coreLibraryDesugaringEnabled" not in text:
+                      text = re.sub(
+                          r"(compileOptions\s*\{)",
+                          r"\1\n        coreLibraryDesugaringEnabled true",
+                          text,
+                          count=1,
+                      )
+                  if "desugar_jdk_libs" not in text:
+                      if "dependencies {" in text:
+                          text = text.replace(
+                              "dependencies {",
+                              'dependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"',
+                              1,
+                          )
+                      else:
+                          text += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
+                  if "checkReleaseBuilds false" not in text:
+                      text = re.sub(
+                          r"(android\s*\{)",
+                          r"\1\n    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }",
+                          text,
+                          count=1,
+                      )
 
-          m = re.sub(r'android:label="[^"]*"', 'android:label="Gestion Église"', m, count=1)
-          with open(manifest_path, "w", encoding="utf-8") as f:
-              f.write(m)
-
-          kts = "android/app/build.gradle.kts"
-          groovy = "android/app/build.gradle"
-          if os.path.exists(kts):
-              with open(kts, "r", encoding="utf-8") as f:
-                  g = f.read()
-              if "isCoreLibraryDesugaringEnabled" not in g:
-                  g = g.replace(
-                      "compileOptions {",
-                      "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
-                      1,
-                  )
-              if "desugar_jdk_libs" not in g:
-                  g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
-              if "checkReleaseBuilds" not in g:
-                  g += '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n'
-              with open(kts, "w", encoding="utf-8") as f:
-                  f.write(g)
-          elif os.path.exists(groovy):
-              with open(groovy, "r", encoding="utf-8") as f:
-                  g = f.read()
-              if "coreLibraryDesugaringEnabled" not in g:
-                  g = g.replace(
-                      "compileOptions {",
-                      "compileOptions {\n        coreLibraryDesugaringEnabled true",
-                      1,
-                  )
-              if "desugar_jdk_libs" not in g:
-                  g += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
-              if "checkReleaseBuilds" not in g:
-                  g += "\nandroid {\n    lintOptions {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n}\n"
-              with open(groovy, "w", encoding="utf-8") as f:
-                  f.write(g)
-
-          print("Manifest et Gradle configurés.")
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(text)
+              print(f"Patch Gradle appliqué : {path}")
           EOF
 
-      - name: Installer les dépendances
+      - name: Installer les dépendances Dart/Flutter
         run: flutter pub get
 
-      - name: Analyser le code
+      - name: Analyse statique du code
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Exécuter les tests automatisés
+        run: flutter test
 
       - name: Compiler l'APK Release
         run: |
