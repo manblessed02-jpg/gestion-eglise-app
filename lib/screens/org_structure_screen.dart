@@ -460,9 +460,9 @@ class _OrgStructureScreenState extends State<OrgStructureScreen>
                                         IconButton(
                                           icon: const Icon(Icons.check_circle, color: Colors.green),
                                           onPressed: () async {
-                                            await _service.decideTransfer(
-                                              transferId: t['id'].toString(),
-                                              approve: true,
+                                            await _service.approveCellTransfer(
+                                              t['id'].toString(),
+                                              true,
                                             );
                                             _load();
                                           },
@@ -470,9 +470,9 @@ class _OrgStructureScreenState extends State<OrgStructureScreen>
                                         IconButton(
                                           icon: const Icon(Icons.cancel, color: Colors.red),
                                           onPressed: () async {
-                                            await _service.decideTransfer(
-                                              transferId: t['id'].toString(),
-                                              approve: false,
+                                            await _service.approveCellTransfer(
+                                              t['id'].toString(),
+                                              false,
                                             );
                                             _load();
                                           },
