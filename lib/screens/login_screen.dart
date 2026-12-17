@@ -39,6 +39,11 @@ class _LoginScreenState extends State<LoginScreen> {
   final _newPasswordCtrl = TextEditingController();
   String _newTitheMode = 'nominatif';
 
+  // Visibilité des mots de passe
+  bool _obscureLoginPassword = true;
+  bool _obscureActivatePassword = true;
+  bool _obscureNewPassword = true;
+
   // 'login' | 'activate' | 'create' | 'created'
   String _screenMode = 'login';
   String _sessionMode = 'member'; // 'member' | 'responsibility'
@@ -201,7 +206,6 @@ class _LoginScreenState extends State<LoginScreen> {
       final email = _activateEmailCtrl.text.trim();
       final password = _activatePasswordCtrl.text;
 
-      // Crée le compte Auth s'il n'existe pas encore, sinon tente la connexion
       try {
         await _service.signUp(email, password);
       } catch (_) {}
@@ -322,6 +326,16 @@ class _LoginScreenState extends State<LoginScreen> {
     if (mounted) {
       showAppSnack(context, '$label copié : $value');
     }
+  }
+
+  Widget _passwordToggleIcon(bool isObscured, VoidCallback onToggle) {
+    return IconButton(
+      tooltip: isObscured ? 'Afficher le mot de passe' : 'Masquer le mot de passe',
+      icon: Icon(
+        isObscured ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+      ),
+      onPressed: onToggle,
+    );
   }
 
   Widget _codeTile(String label, String value, Color accent) {
@@ -520,10 +534,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: _passwordCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
+                      obscureText: _obscureLoginPassword,
+                      decoration: InputDecoration(
                         labelText: 'Mot de passe sécurisé',
-                        prefixIcon: Icon(Icons.lock_outline),
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: _passwordToggleIcon(
+                          _obscureLoginPassword,
+                          () => setState(() => _obscureLoginPassword = !_obscureLoginPassword),
+                        ),
                       ),
                     ),
                     if (_sessionMode == 'responsibility') ...[
@@ -582,10 +600,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: _activatePasswordCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
+                      obscureText: _obscureActivatePassword,
+                      decoration: InputDecoration(
                         labelText: 'Choisir un mot de passe (6+ caractères)',
-                        prefixIcon: Icon(Icons.lock_outline),
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: _passwordToggleIcon(
+                          _obscureActivatePassword,
+                          () => setState(() => _obscureActivatePassword = !_obscureActivatePassword),
+                        ),
                       ),
                     ),
                     if (_error != null) ...[
@@ -660,8 +682,15 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: _newPasswordCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Mot de passe (6+ caractères)'),
+                      obscureText: _obscureNewPassword,
+                      decoration: InputDecoration(
+                        labelText: 'Mot de passe (6+ caractères)',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: _passwordToggleIcon(
+                          _obscureNewPassword,
+                          () => setState(() => _obscureNewPassword = !_obscureNewPassword),
+                        ),
+                      ),
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: 12),
