@@ -33,6 +33,7 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
   late Color _activeColor;
   late String _titheMode;
   late bool _requireValidation;
+  late bool _usesCells;
   String? _logoUrl;
   bool _saving = false;
 
@@ -55,8 +56,9 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
   void initState() {
     super.initState();
     final c = widget.session.church;
+    _usesCells = c.usesCells;
     _nameCtrl = TextEditingController(text: c.name);
-    _cellTermCtrl = TextEditingController(text: c.cellTerm);
+    _cellTermCtrl = TextEditingController(text: c.usesCells ? c.cellTerm : 'Cellule');
     _daysCtrl = TextEditingController(text: c.regularityThresholdDays.toString());
     _minPresencesCtrl = TextEditingController(text: c.regularityMinPresences.toString());
     _windowCtrl = TextEditingController(text: c.regularityWindowMeetings.toString());
@@ -86,7 +88,11 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
   }
 
   Future<void> _pickLogo() async {
-    final file = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 800, imageQuality: 85);
+    final file = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 800,
+      imageQuality: 85,
+    );
     if (file == null) return;
     setState(() => _saving = true);
     try {
@@ -102,7 +108,7 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
       setState(() => _logoUrl = url);
       if (mounted) showAppSnack(context, 'Logo téléversé. Pensez à enregistrer.');
     } catch (e) {
-      if (mounted) showAppSnack(context, 'Erreur upload logo : $e', isError: true);
+      if (mounted) showAppSnack(context, 'Impossible d\'envoyer le logo.', isError: true);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -111,9 +117,12 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
+      final term = !_usesCells
+          ? 'Aucune'
+          : (_cellTermCtrl.text.trim().isEmpty ? 'Cellule' : _cellTermCtrl.text.trim());
       await _service.updateChurchBranding(widget.session.church.id, {
         'name': _nameCtrl.text.trim(),
-        'cell_term': _cellTermCtrl.text.trim().isEmpty ? 'Cellule' : _cellTermCtrl.text.trim(),
+        'cell_term': term,
         'logo_url': _logoUrl,
         'primary_color': colorToHex(_primary),
         'accent_color': colorToHex(_accent),
@@ -134,7 +143,9 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
         Navigator.pop(context);
       }
     } catch (e) {
-      if (mounted) showAppSnack(context, 'Erreur : $e', isError: true);
+      if (mounted) {
+        showAppSnack(context, 'Impossible d\'enregistrer les paramètres.', isError: true);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -195,7 +206,6 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Aperçu en direct
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -215,8 +225,14 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(_nameCtrl.text, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                      const Text('Aperçu en direct de votre espace', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      Text(
+                        _nameCtrl.text,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                      ),
+                      const Text(
+                        'Aperçu en direct de votre espace',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
                     ],
                   ),
                 ),
@@ -243,9 +259,32 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
             ],
           ),
           const SizedBox(height: 16),
-          TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Nom de l\'Église')),
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(labelText: 'Nom de l\'Église'),
+          ),
           const SizedBox(height: 10),
-          TextField(controller: _cellTermCtrl, decoration: const InputDecoration(labelText: 'Terme pour les cellules')),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Fonctionner avec des cellules / familles'),
+            subtitle: Text(
+              _usesCells
+                  ? 'Actif : vous pouvez en créer autant que souhaité.'
+                  : 'Désactivé : les menus liés aux cellules sont masqués.',
+              style: const TextStyle(fontSize: 12),
+            ),
+            value: _usesCells,
+            onChanged: (v) => setState(() => _usesCells = v),
+          ),
+          if (_usesCells) ...[
+            const SizedBox(height: 6),
+            TextField(
+              controller: _cellTermCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Nom utilisé (ex : Cellule, Famille, Groupe)',
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
             initialValue: _titheMode,
@@ -263,7 +302,10 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
             onChanged: (v) => setState(() => _requireValidation = v),
           ),
           const SizedBox(height: 12),
-          const Text('Palette de couleurs de votre Église', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const Text(
+            'Palette de couleurs de votre Église',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
           const SizedBox(height: 10),
           _colorRow('Couleur principale', _primary, (c) => setState(() => _primary = c)),
           _colorRow('Couleur secondaire / accent', _accent, (c) => setState(() => _accent = c)),
@@ -273,22 +315,47 @@ class _BrandingSettingsScreenState extends State<BrandingSettingsScreen> {
           _colorRow('Arrière-plan', _background, (c) => setState(() => _background = c)),
           _colorRow('Barre de menus', _menuColor, (c) => setState(() => _menuColor = c)),
           const SizedBox(height: 10),
-          const Text('Seuil de régularité des nouveaux venus', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const Text(
+            'Seuil de régularité des nouveaux venus',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
           const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(child: TextField(controller: _daysCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Jours (ex: 60)'))),
+              Expanded(
+                child: TextField(
+                  controller: _daysCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Jours (ex: 60)'),
+                ),
+              ),
               const SizedBox(width: 8),
-              Expanded(child: TextField(controller: _minPresencesCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Min. présences'))),
+              Expanded(
+                child: TextField(
+                  controller: _minPresencesCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Min. présences'),
+                ),
+              ),
               const SizedBox(width: 8),
-              Expanded(child: TextField(controller: _windowCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Sur X réunions'))),
+              Expanded(
+                child: TextField(
+                  controller: _windowCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Sur X réunions'),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 20),
           FilledButton(
             onPressed: _saving ? null : _save,
             child: _saving
-                ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
                 : const Text('Enregistrer l\'identité visuelle'),
           ),
         ],
