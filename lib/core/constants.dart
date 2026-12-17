@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+typedef StringMap = Map<String, String>;
+
 /// Codes de rôle officiels pour les matricules `[CODE]-[ROLE]-[4 ALÉA]`.
 class RoleCodes {
   static const String pastor = '01';
@@ -33,7 +35,7 @@ class ResponsibilityTypes {
   static const String ordreAccueil = 'ordre_accueil';
   static const String suiviNouveaux = 'suivi_nouveaux';
 
-  static const List> all = [
+  static const List<StringMap> all = [
     {'value': secretaire, 'label': 'Secrétaire'},
     {'value': tresorier, 'label': 'Trésorier'},
     {'value': departement, 'label': 'Responsable de département'},
@@ -73,7 +75,7 @@ class ResponsibilityTypes {
 
 /// Départements par défaut prêts à être activés par le pasteur (non créés d'office).
 class DefaultDepartments {
-  static const List> presets = [
+  static const List<StringMap> presets = [
     {'name': 'Jeunesse', 'type': ResponsibilityTypes.departement},
     {'name': 'Femmes', 'type': ResponsibilityTypes.departement},
     {'name': 'Hommes', 'type': ResponsibilityTypes.departement},
@@ -101,7 +103,7 @@ class DefaultDepartments {
 
 /// Catégories financières (Entrées & Sorties).
 class FinanceCategories {
-  static const List> income = [
+  static const List<StringMap> income = [
     {'value': 'dimes', 'label': 'Dîmes'},
     {'value': 'offrandes', 'label': 'Offrandes'},
     {'value': 'actions_de_grace', 'label': 'Actions de grâce'},
@@ -109,7 +111,7 @@ class FinanceCategories {
     {'value': 'projets', 'label': 'Contributions aux projets'},
   ];
 
-  static const List> expense = [
+  static const List<StringMap> expense = [
     {'value': 'charges', 'label': 'Charges'},
     {'value': 'materiel', 'label': 'Matériel'},
     {'value': 'social', 'label': 'Actions sociales'},
