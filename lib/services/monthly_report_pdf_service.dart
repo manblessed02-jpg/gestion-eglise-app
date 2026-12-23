@@ -22,7 +22,7 @@ class MonthlyDepartmentStat {
 
 class MonthlyReportData {
   final String churchName;
-  final String monthLabel;
+  final String periodLabel;
   final int totalMembers;
   final int averageAttendance;
   final int newVisitors;
@@ -34,7 +34,7 @@ class MonthlyReportData {
 
   const MonthlyReportData({
     required this.churchName,
-    required this.monthLabel,
+    required this.periodLabel,
     required this.totalMembers,
     required this.averageAttendance,
     required this.newVisitors,
@@ -46,7 +46,8 @@ class MonthlyReportData {
   });
 
   factory MonthlyReportData.fromMap(_JsonMap map) {
-    final List<dynamic> rawDeps = (map['departments'] as List<dynamic>?) ?? <dynamic>[];
+    final List<dynamic> rawDeps =
+        (map['departments'] as List<dynamic>?) ?? <dynamic>[];
     final List<MonthlyDepartmentStat> parsedDeps = <MonthlyDepartmentStat>[];
     for (final dynamic item in rawDeps) {
       if (item is Map) {
@@ -63,7 +64,7 @@ class MonthlyReportData {
 
     return MonthlyReportData(
       churchName: (map['churchName'] ?? 'Église').toString(),
-      monthLabel: (map['monthLabel'] ?? '').toString(),
+      periodLabel: (map['periodLabel'] ?? map['monthLabel'] ?? '').toString(),
       totalMembers: (map['totalMembers'] as int?) ?? 0,
       averageAttendance: (map['averageAttendance'] as int?) ?? 0,
       newVisitors: (map['newVisitors'] as int?) ?? 0,
@@ -81,15 +82,16 @@ class MonthlyReportPdfService {
   static const PdfColor _gold = PdfColor.fromInt(0xFFC6A45A);
   static const PdfColor _softBg = PdfColor.fromInt(0xFFF4F6F5);
 
-  /// Génère le PDF A4 et ouvre directement la feuille de partage / impression Android.
+  /// Génère le PDF A4 pour la période choisie et ouvre le partage / impression Android.
   static Future<void> shareOrPrint(MonthlyReportData data) async {
     final Uint8List bytes = await buildPdfBytes(data);
-    final String safeMonth = data.monthLabel
+    final String safePeriod = data.periodLabel
         .replaceAll(' ', '_')
-        .replaceAll('/', '-');
+        .replaceAll('/', '-')
+        .replaceAll(':', '-');
     await Printing.sharePdf(
       bytes: bytes,
-      filename: 'Rapport_Mensuel_${safeMonth.isEmpty ? "Eglise" : safeMonth}.pdf',
+      filename: 'Rapport_${safePeriod.isEmpty ? "Eglise" : safePeriod}.pdf',
     );
   }
 
@@ -129,7 +131,7 @@ class MonthlyReportPdfService {
           _buildKpiGrid(data),
           pw.SizedBox(height: 18),
           pw.Text(
-            'Synthèse des départements',
+            'Synthèse des activités',
             style: pw.TextStyle(
               fontSize: 13,
               fontWeight: pw.FontWeight.bold,
@@ -152,7 +154,7 @@ class MonthlyReportPdfService {
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: <pw.Widget>[
                   pw.Text(
-                    'Note pastorale du mois',
+                    'Note de synthèse',
                     style: pw.TextStyle(
                       fontSize: 11,
                       fontWeight: pw.FontWeight.bold,
@@ -187,7 +189,7 @@ class MonthlyReportPdfService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: <pw.Widget>[
           pw.Text(
-            'RAPPORT MENSUEL PASTORAL',
+            'RAPPORT DE PÉRIODE',
             style: pw.TextStyle(
               color: _gold,
               fontSize: 10,
@@ -206,7 +208,7 @@ class MonthlyReportPdfService {
           ),
           pw.SizedBox(height: 2),
           pw.Text(
-            'Période : ${data.monthLabel}',
+            'Période : ${data.periodLabel}',
             style: const pw.TextStyle(color: PdfColors.white, fontSize: 11),
           ),
         ],
@@ -262,7 +264,7 @@ class MonthlyReportPdfService {
   static pw.Widget _buildDepartmentsTable(List<MonthlyDepartmentStat> deps) {
     if (deps.isEmpty) {
       return pw.Text(
-        'Aucune donnée de département pour cette période.',
+        'Aucune donnée pour cette période.',
         style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey600),
       );
     }
@@ -278,7 +280,7 @@ class MonthlyReportPdfService {
     }
 
     return pw.TableHelper.fromTextArray(
-      headers: <String>['Département', 'Membres', 'Activités', 'Observation'],
+      headers: <String>['Département / Responsabilité', 'Membres', 'Activités', 'Observation'],
       data: rows,
       headerStyle: pw.TextStyle(
         color: PdfColors.white,
