@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../services/monthly_report_pdf_service.dart';
 
 typedef StringMap = Map<String, String>;
@@ -6,6 +7,9 @@ typedef _JsonMap = Map<String, dynamic>;
 
 class MonthlyReportScreen extends StatefulWidget {
   final String churchName;
+  final bool canViewAllReports;
+  final bool isReadOnly;
+  final String scopeLabel;
   final int initialTotalMembers;
   final int initialAverageAttendance;
   final int initialNewVisitors;
@@ -17,6 +21,9 @@ class MonthlyReportScreen extends StatefulWidget {
   const MonthlyReportScreen({
     super.key,
     required this.churchName,
+    this.canViewAllReports = true,
+    this.isReadOnly = false,
+    this.scopeLabel = 'Tous les départements',
     this.initialTotalMembers = 0,
     this.initialAverageAttendance = 0,
     this.initialNewVisitors = 0,
@@ -76,23 +83,10 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
   static const Color _gold = Color(0xFFC6A45A);
   static const Color _bg = Color(0xFFF4F6F5);
 
-  static const List<String> _months = <String>[
-    'Janvier',
-    'Février',
-    'Mars',
-    'Avril',
-    'Mai',
-    'Juin',
-    'Juillet',
-    'Août',
-    'Septembre',
-    'Octobre',
-    'Novembre',
-    'Décembre',
-  ];
+  String _preset = 'mois'; // 'mois', 'trimestre', 'annee', 'perso'
+  late DateTime _startDate;
+  late DateTime _endDate;
 
-  late String _selectedMonth;
-  late TextEditingController _yearCtrl;
   late TextEditingController _churchNameCtrl;
   late TextEditingController _totalMembersCtrl;
   late TextEditingController _avgAttendanceCtrl;
@@ -108,9 +102,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
   @override
   void initState() {
     super.initState();
-    final DateTime now = DateTime.now();
-    _selectedMonth = _months[now.month - 1];
-    _yearCtrl = TextEditingController(text: '${now.year}');
+    _applyPreset('mois', rebuild: false);
     _churchNameCtrl = TextEditingController(text: widget.churchName);
     _totalMembersCtrl =
         TextEditingController(text: '${widget.initialTotalMembers}');
@@ -126,15 +118,18 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
         TextEditingController(text: '${widget.initialMeetingsCount}');
     _summaryCtrl = TextEditingController();
 
+    final List<String> activeDepartments = widget.canViewAllReports
+        ? widget.departmentNames
+        : <String>[widget.scopeLabel];
+
     _deptCtrls = <_DepartmentFormControllers>[];
-    for (final String name in widget.departmentNames) {
+    for (final String name in activeDepartments) {
       _deptCtrls.add(_DepartmentFormControllers(name: name));
     }
   }
 
   @override
   void dispose() {
-    _yearCtrl.dispose();
     _churchNameCtrl.dispose();
     _totalMembersCtrl.dispose();
     _avgAttendanceCtrl.dispose();
@@ -147,6 +142,61 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
       d.dispose();
     }
     super.dispose();
+  }
+
+  void _applyPreset(String preset, {bool rebuild = true}) {
+    final DateTime now = DateTime.now();
+    DateTime start;
+    DateTime end;
+
+    if (preset == 'trimestre') {
+      final int qStartMonth = ((now.month - 1) ~/ 3) * 3 + 1;
+      start = DateTime(now.year, qStartMonth, 1);
+      end = DateTime(now.year, qStartMonth + 3, 0);
+    } else if (preset == 'annee') {
+      start = DateTime(now.year, 1, 1);
+      end = DateTime(now.year, 12, 31);
+    } else {
+      start = DateTime(now.year, now.month, 1);
+      end = DateTime(now.year, now.month + 1, 0);
+    }
+
+    if (rebuild) {
+      setState(() {
+        _preset = preset;
+        _startDate = start;
+        _endDate = end;
+      });
+    } else {
+      _preset = preset;
+      _startDate = start;
+      _endDate = end;
+    }
+  }
+
+  Future<void> _pickCustomRange() async {
+    final DateTime now = DateTime.now();
+    final DateTimeRange? picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime(now.year + 2, 12, 31),
+      initialDateRange: DateTimeRange(start: _startDate, end: _endDate),
+      helpText: 'Sélectionner la période du rapport',
+      cancelText: 'Annuler',
+      confirmText: 'Valider',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _preset = 'perso';
+        _startDate = picked.start;
+        _endDate = picked.end;
+      });
+    }
+  }
+
+  String _formatPeriodLabel() {
+    final DateFormat fmt = DateFormat('dd/MM/yyyy');
+    return 'Du ${fmt.format(_startDate)} au ${fmt.format(_endDate)}';
   }
 
   int _parseInt(TextEditingController c) {
@@ -163,15 +213,15 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
         stats.add(d.toStat());
       }
 
-      final String yearText = _yearCtrl.text.trim();
-      final String monthLabel =
-          yearText.isEmpty ? _selectedMonth : '$_selectedMonth $yearText';
+      final String fullChurchTitle = widget.canViewAllReports
+          ? (_churchNameCtrl.text.trim().isEmpty
+              ? 'Église'
+              : _churchNameCtrl.text.trim())
+          : '${widget.churchName} — ${widget.scopeLabel}';
 
       final _JsonMap rawData = <String, dynamic>{
-        'churchName': _churchNameCtrl.text.trim().isEmpty
-            ? 'Église'
-            : _churchNameCtrl.text.trim(),
-        'monthLabel': monthLabel,
+        'churchName': fullChurchTitle,
+        'periodLabel': _formatPeriodLabel(),
         'totalMembers': _parseInt(_totalMembersCtrl),
         'averageAttendance': _parseInt(_avgAttendanceCtrl),
         'newVisitors': _parseInt(_newVisitorsCtrl),
@@ -183,7 +233,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
 
       final MonthlyReportData reportData = MonthlyReportData(
         churchName: (rawData['churchName'] ?? 'Église').toString(),
-        monthLabel: (rawData['monthLabel'] ?? '').toString(),
+        periodLabel: (rawData['periodLabel'] ?? '').toString(),
         totalMembers: (rawData['totalMembers'] as int?) ?? 0,
         averageAttendance: (rawData['averageAttendance'] as int?) ?? 0,
         newVisitors: (rawData['newVisitors'] as int?) ?? 0,
@@ -213,11 +263,12 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
     return Expanded(
       child: TextField(
         controller: controller,
+        readOnly: widget.isReadOnly,
         keyboardType: TextInputType.number,
         decoration: InputDecoration(
           labelText: label,
           filled: true,
-          fillColor: Colors.white,
+          fillColor: widget.isReadOnly ? Colors.grey.shade100 : Colors.white,
           isDense: true,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
         ),
@@ -225,12 +276,76 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
     );
   }
 
+  Widget _buildAccessBanner() {
+    if (widget.isReadOnly) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.amber.shade50,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.amber.shade300),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.visibility_outlined, color: Colors.amber.shade900, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Mode Secrétaire : lecture seule et impression PDF de tous les rapports sur la période choisie.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.amber.shade900,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (!widget.canViewAllReports) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.teal.shade50,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.teal.shade200),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.badge_outlined, color: Colors.teal.shade800, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Espace responsable : accès uniquement à vos propres rapports (${widget.scopeLabel}) sur la période choisie.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.teal.shade900,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final String appBarTitle = widget.canViewAllReports
+        ? 'Rapports par période'
+        : 'Mes rapports — ${widget.scopeLabel}';
+
     return Scaffold(
       backgroundColor: _bg,
       appBar: AppBar(
-        title: const Text('Rapport mensuel pastoral'),
+        title: Text(appBarTitle, overflow: TextOverflow.ellipsis),
         backgroundColor: _primary,
         foregroundColor: Colors.white,
       ),
@@ -240,6 +355,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              _buildAccessBanner(),
               Card(
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
@@ -250,7 +366,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       const Text(
-                        'Période et identification',
+                        'Période du rapport',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 14,
@@ -258,47 +374,60 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      TextField(
-                        controller: _churchNameCtrl,
-                        decoration: InputDecoration(
-                          labelText: 'Nom de l’église',
-                          isDense: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
                         children: <Widget>[
-                          Expanded(
-                            flex: 2,
-                            child: DropdownButtonFormField<String>(
-                              value: _selectedMonth,
-                              decoration: InputDecoration(
-                                labelText: 'Mois',
-                                isDense: true,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                              items: _months.map((String m) {
-                                return DropdownMenuItem<String>(
-                                  value: m,
-                                  child: Text(m),
-                                );
-                              }).toList(),
-                              onChanged: (String? v) {
-                                if (v != null) {
-                                  setState(() => _selectedMonth = v);
-                                }
-                              },
-                            ),
+                          ChoiceChip(
+                            label: const Text('Ce mois'),
+                            selected: _preset == 'mois',
+                            selectedColor: _primary.withValues(alpha: 0.16),
+                            onSelected: (_) => _applyPreset('mois'),
                           ),
-                          const SizedBox(width: 10),
-                          _numberField('Année', _yearCtrl),
+                          ChoiceChip(
+                            label: const Text('Ce trimestre'),
+                            selected: _preset == 'trimestre',
+                            selectedColor: _primary.withValues(alpha: 0.16),
+                            onSelected: (_) => _applyPreset('trimestre'),
+                          ),
+                          ChoiceChip(
+                            label: const Text('Cette année'),
+                            selected: _preset == 'annee',
+                            selectedColor: _primary.withValues(alpha: 0.16),
+                            onSelected: (_) => _applyPreset('annee'),
+                          ),
+                          ChoiceChip(
+                            label: const Text('Dates personnalisées'),
+                            selected: _preset == 'perso',
+                            selectedColor: _gold.withValues(alpha: 0.25),
+                            onSelected: (_) => _pickCustomRange(),
+                          ),
                         ],
                       ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _pickCustomRange,
+                        icon: const Icon(Icons.date_range_outlined, size: 18),
+                        label: Text(_formatPeriodLabel()),
+                      ),
+                      if (widget.canViewAllReports) ...<Widget>[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _churchNameCtrl,
+                          readOnly: widget.isReadOnly,
+                          decoration: InputDecoration(
+                            labelText: 'Nom de l’église',
+                            filled: true,
+                            fillColor: widget.isReadOnly
+                                ? Colors.grey.shade100
+                                : Colors.white,
+                            isDense: true,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -314,7 +443,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       const Text(
-                        'Chiffres clés du mois',
+                        'Chiffres clés de la période',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 14,
@@ -359,9 +488,11 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      const Text(
-                        'Synthèse des départements',
-                        style: TextStyle(
+                      Text(
+                        widget.canViewAllReports
+                            ? 'Synthèse des départements'
+                            : 'Mon périmètre : ${widget.scopeLabel}',
+                        style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 14,
                           color: _primary,
@@ -399,10 +530,13 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                               const SizedBox(height: 6),
                               TextField(
                                 controller: d.noteCtrl,
+                                readOnly: widget.isReadOnly,
                                 decoration: InputDecoration(
                                   labelText: 'Observation (optionnel)',
                                   filled: true,
-                                  fillColor: Colors.white,
+                                  fillColor: widget.isReadOnly
+                                      ? Colors.grey.shade100
+                                      : Colors.white,
                                   isDense: true,
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(10),
@@ -426,9 +560,14 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                   padding: const EdgeInsets.all(14),
                   child: TextField(
                     controller: _summaryCtrl,
+                    readOnly: widget.isReadOnly,
                     maxLines: 4,
                     decoration: InputDecoration(
-                      labelText: 'Note pastorale du mois (optionnel)',
+                      labelText: 'Note de synthèse de la période',
+                      filled: true,
+                      fillColor: widget.isReadOnly
+                          ? Colors.grey.shade100
+                          : Colors.white,
                       alignLabelWithHint: true,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -462,10 +601,10 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                 label: Text(
                   _generating
                       ? 'Génération en cours...'
-                      : 'Générer et partager le PDF',
+                      : 'Imprimer / partager le rapport PDF',
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
-                    fontSize: 14.5,
+                    fontSize: 14,
                   ),
                 ),
               ),
