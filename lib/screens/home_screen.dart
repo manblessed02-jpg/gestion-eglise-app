@@ -15,6 +15,7 @@ import 'finances_screen.dart';
 import 'login_screen.dart';
 import 'member_directory_screen.dart';
 import 'member_profile_screen.dart';
+import 'monthly_report_screen.dart';
 import 'notifications_screen.dart';
 import 'org_structure_screen.dart';
 import 'planning_screen.dart';
@@ -452,6 +453,24 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
           if (_session.isPastor) ...[
+            _moduleCard(
+              icon: Icons.picture_as_pdf_outlined,
+              title: 'Rapport mensuel PDF',
+              subtitle: 'Synthèse pastorale, chiffres clés & 12 départements',
+              color: Colors.teal,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => MonthlyReportScreen(
+                    churchName: _church.name,
+                    initialTotalMembers:
+                        (_stats?['members_count'] as num?)?.toInt() ?? 0,
+                    initialNewVisitors:
+                        (_stats?['visitors_count'] as num?)?.toInt() ?? 0,
+                  ),
+                ),
+              ),
+            ),
             _moduleCard(
               icon: Icons.account_tree_outlined,
               title: _church.usesCells
