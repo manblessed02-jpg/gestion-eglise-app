@@ -104,6 +104,18 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'Session membre (${widget.session.currentMember.memberCode})';
   }
 
+  String _leaderScopeLabel() {
+    if (_session.activeResponsibility != null) {
+      return _session.activeResponsibility!.title;
+    }
+    if (_session.isTreasurer) return 'Trésorerie & Finances';
+    if (_session.isUsher) return 'Accueil & Protocole';
+    if (_session.isFollowup) return 'Suivi des nouveaux venus';
+    if (_session.isCellLeader) return _church.cellTerm;
+    if (_session.isDeptLeader) return 'Mon département';
+    return 'Ma responsabilité';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = ChurchThemeScope.of(context);
@@ -208,6 +220,15 @@ class _HomeScreenState extends State<HomeScreen> {
     final isOnlySecretary = _session.isSecretary && !_session.isPastor;
     final isSimpleMember =
         !_session.isResponsibilityMode && !_session.isPastor && !_session.isSecretary;
+
+    final canSeeAllReports = _session.isPastor || _session.isSecretary;
+    final canSeePeriodReports = _session.isPastor ||
+        isOnlySecretary ||
+        isOnlyTreasurer ||
+        isOnlyUsher ||
+        isOnlyFollowup ||
+        isOnlyDept ||
+        isOnlyCell;
 
     final statCards = <Widget>[];
     if (s != null && !isSimpleMember) {
@@ -360,7 +381,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 10),
 
-          // Pointage P/A/E retiré au Secrétaire (géré par Cellule/Famille, Département et Suivi).
           if (_session.isPastor || isOnlyUsher || isOnlyDept || isOnlyCell)
             _moduleCard(
               icon: Icons.fact_check_outlined,
@@ -452,17 +472,28 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-          if (_session.isPastor) ...[
+          if (canSeePeriodReports)
             _moduleCard(
               icon: Icons.picture_as_pdf_outlined,
-              title: 'Rapport mensuel PDF',
-              subtitle: 'Synthèse pastorale, chiffres clés & 12 départements',
+              title: canSeeAllReports
+                  ? 'Rapports par période (PDF)'
+                  : 'Mes rapports par période',
+              subtitle: _session.isPastor
+                  ? 'Tous les rapports sur une période choisie & PDF'
+                  : (isOnlySecretary
+                      ? 'Lecture et impression PDF de tous les rapports'
+                      : 'Mes propres rapports sur une période choisie (${_leaderScopeLabel()})'),
               color: Colors.teal,
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (_) => MonthlyReportScreen(
                     churchName: _church.name,
+                    canViewAllReports: canSeeAllReports,
+                    isReadOnly: isOnlySecretary,
+                    scopeLabel: canSeeAllReports
+                        ? 'Tous les départements'
+                        : _leaderScopeLabel(),
                     initialTotalMembers:
                         (_stats?['members_count'] as num?)?.toInt() ?? 0,
                     initialNewVisitors:
@@ -471,6 +502,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+
+          if (_session.isPastor) ...[
             _moduleCard(
               icon: Icons.account_tree_outlined,
               title: _church.usesCells
